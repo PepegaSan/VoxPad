@@ -10,6 +10,10 @@ namespace VoxPad
     internal sealed class GameProfile
     {
         internal string FileName,Name,Program;
+        internal bool ForProgram(string program)
+        {
+            return !String.IsNullOrEmpty(Program) && String.Equals(Program,program,StringComparison.OrdinalIgnoreCase);
+        }
         public override string ToString()
         {
             return String.IsNullOrEmpty(Program) ? L.T("Standard","Default") : Name+"  ·  "+Program+".exe";
@@ -36,7 +40,9 @@ namespace VoxPad
         string defaultFile;
         bool profileBusy,editingProfile,confirmProfileDelete;
         readonly List<GameProfile> profiles=new List<GameProfile>();
+        readonly HashSet<string> preferred=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string ProfileDirectory { get {return Path.Combine(dataDir,"Profiles",L.Code);} }
+        string PreferenceFile { get {return Path.Combine(ProfileDirectory,"selected.txt");} }
         ComboBox ProfileList { get {return Ui<ComboBox>("ProfileList");} }
         ComboBox ProfileWindow { get {return Ui<ComboBox>("ProfileWindow");} }
         TextBox GameName { get {return Ui<TextBox>("GameName");} }
@@ -56,7 +62,7 @@ namespace VoxPad
                 var t=ProfileWindow.SelectedItem as Target;
                 if(t==null || String.IsNullOrEmpty(t.Program)) return;
                 GameProgram.Text=t.Program+".exe";
-                if(String.IsNullOrWhiteSpace(GameName.Text)) GameName.Text=t.Program;
+                if(String.IsNullOrWhiteSpace(GameName.Text) && !profiles.Any(p=>p.ForProgram(t.Program))) GameName.Text=t.Program;
             };
             Click("ProfileNew",delegate { EditProfile(false); });
             Click("ProfileEdit",delegate { EditProfile(true); });
@@ -71,6 +77,7 @@ namespace VoxPad
             try
             {
                 profiles.Clear();
+                preferred.Clear();
                 profiles.Add(new GameProfile {FileName=defaultFile,Name=L.T("Standard","Default"),Program=""});
                 if(Directory.Exists(ProfileDirectory))
                 {
@@ -89,20 +96,63 @@ namespace VoxPad
                         }
                         catch(Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
                     }
+                    // Only profile IDs from the current language are accepted.
+                    // No path or executable is ever loaded from the preference file.
+                    try
+                    {
+                        if(File.Exists(PreferenceFile))
+                        {
+                            var ids=new HashSet<string>(File.ReadLines(PreferenceFile),StringComparer.OrdinalIgnoreCase);
+                            foreach(var p in profiles.Skip(1))
+                                if(ids.Contains(Path.GetFileNameWithoutExtension(p.FileName))) preferred.Add(p.FileName);
+                        }
+                    }
+                    catch(IOException) {}
+                    catch(UnauthorizedAccessException) {}
                 }
-                ProfileList.ItemsSource=profiles.Take(1).Concat(profiles.Skip(1).OrderBy(p=>p.Name)).ToArray();
+                ProfileList.ItemsSource=profiles.Take(1).Concat(profiles.Skip(1)
+                    .OrderBy(p=>p.Program,StringComparer.OrdinalIgnoreCase).ThenBy(p=>p.Name)).ToArray();
                 ProfileList.SelectedItem=profiles.FirstOrDefault(p=>p.FileName==file) ?? profiles[0];
                 Btn("ProfileEdit").IsEnabled=!Running && Config.IsGameProfile;
             }
             finally {profileBusy=false;}
         }
 
+        void RememberProfile()
+        {
+            if(!Config.IsGameProfile) return;
+            var group=profiles.Where(p=>p.ForProgram(Config.Program)).ToArray();
+            if(group.Length<2) return;
+            bool changed=false;
+            foreach(var p in group)
+                changed|=p.FileName==file ? preferred.Add(file) : preferred.Remove(p.FileName);
+            if(!changed) return;
+            try
+            {
+                string temp=PreferenceFile+".tmp";
+                File.WriteAllLines(temp,preferred.Select(Path.GetFileNameWithoutExtension));
+                if(File.Exists(PreferenceFile)) File.Replace(temp,PreferenceFile,null);
+                else File.Move(temp,PreferenceFile);
+            }
+            catch(Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(ex.Message);
+                Status(L.T("Profil aktiv. Die Auswahl gilt nur für diese Sitzung.","Profile active. Selection saved for this session only."),warn);
+            }
+        }
+
+        GameProfile PreferredProfile(string program,string exclude=null)
+        {
+            return profiles.Where(p=>p.ForProgram(program) && p.FileName!=exclude)
+                .OrderByDescending(p=>p.FileName==file).ThenByDescending(p=>preferred.Contains(p.FileName))
+                .ThenBy(p=>p.Name).FirstOrDefault() ?? profiles[0];
+        }
+
         void MatchSelectedWindow()
         {
             var chosen=WindowList.SelectedItem as Target;
             if(chosen==null || profileBusy || Running) return;
-            var linked=profiles.Skip(1).FirstOrDefault(p=>String.Equals(p.Program,chosen.Program,StringComparison.OrdinalIgnoreCase));
-            ProfileList.SelectedItem=linked ?? profiles[0];
+            ProfileList.SelectedItem=PreferredProfile(chosen.Program);
         }
 
         void SwitchProfile(GameProfile profile)
@@ -126,6 +176,7 @@ namespace VoxPad
             }
             file=profile.FileName;
             ActivateProfile(next);
+            RememberProfile();
         }
 
         void ActivateProfile(Settings next)
@@ -159,7 +210,7 @@ namespace VoxPad
             Text("ProfileTitle").Text=change?L.T("Spielprofil bearbeiten","Edit game profile"):L.T("Neues Spielprofil","New game profile");
             Text("ProfileError").Text="";
             GameName.Text=change ? Config.ProfileName : "";
-            GameProgram.Text=change ? Config.Program+".exe" : "";
+            GameProgram.Text=Config.IsGameProfile ? Config.Program+".exe" : "";
             Ui<CheckBox>("ProfileCopy").IsChecked=Config.Commands.Count>0;
             Show("ProfileCopy",!change);
             Show("ProfileDelete",change);
@@ -167,8 +218,8 @@ namespace VoxPad
             var windows=Target.List().Where(t=>!String.IsNullOrEmpty(t.Program)).ToList();
             ProfileWindow.ItemsSource=windows;
             var pick=game ? WindowList.SelectedItem as Target : null;
-            ProfileWindow.SelectedItem=change ? windows.FirstOrDefault(t=>Config.Matches(t)) :
-                windows.FirstOrDefault(t=>pick!=null && t.Handle==pick.Handle && t.ProcessId==pick.ProcessId);
+            ProfileWindow.SelectedItem=windows.FirstOrDefault(t=>pick!=null && t.Handle==pick.Handle && t.ProcessId==pick.ProcessId)
+                ?? (Config.IsGameProfile ? windows.FirstOrDefault(t=>Config.Matches(t)) : null);
             OpenPanel("ProfilePanel"); GameName.Focus();GameName.SelectAll();
         }
 
@@ -182,8 +233,8 @@ namespace VoxPad
             foreach(var p in profiles)
             {
                 if(editingProfile && p.FileName==file) continue;
-                if(String.Equals(p.Name,name,StringComparison.OrdinalIgnoreCase)) { error.Text=L.T("Dieser Profilname ist vergeben.","This profile name is in use.");return; }
-                if(String.Equals(p.Program,program,StringComparison.OrdinalIgnoreCase)) { error.Text=L.T("Diesem Spiel ist bereits ein Profil zugeordnet.","This game already has a profile.");return; }
+                if((p.FileName==defaultFile || p.ForProgram(program)) && String.Equals(p.Name,name,StringComparison.OrdinalIgnoreCase))
+                { error.Text=L.T("Wähle für dieses Spiel einen anderen Profilnamen.","Choose another profile name for this game.");return; }
             }
             string destination=editingProfile ? file : Path.Combine(ProfileDirectory,Guid.NewGuid().ToString("N")+".xml");
             var s=GameProfile.From(Config,name,program,editingProfile || Ui<CheckBox>("ProfileCopy").IsChecked==true);
@@ -191,7 +242,7 @@ namespace VoxPad
             catch(Exception ex) { error.Text=ex.Message;return; }
             var window=ProfileWindow.SelectedItem as Target;
             file=destination;
-            CloseDialog(); ActivateProfile(s); ReloadProfiles();
+            CloseDialog(); ActivateProfile(s); ReloadProfiles(); RememberProfile();
             if(game && window!=null && s.Matches(window))
                 WindowList.SelectedItem=WindowList.Items.Cast<Target>().FirstOrDefault(t=>t.ProcessId==window.ProcessId && t.Handle==window.Handle);
         }
@@ -209,10 +260,13 @@ namespace VoxPad
             }
             try
             {
-                var fallback=Settings.Read(defaultFile);
+                var other=PreferredProfile(Config.Program,file);
+                var fallback=Settings.Read(other.FileName);
+                if(other.FileName!=defaultFile && (!fallback.IsGameProfile || !other.ForProgram(fallback.Program)))
+                    throw new InvalidDataException();
                 File.Delete(file);
-                file=defaultFile;
-                CloseDialog(); ActivateProfile(fallback); ReloadProfiles();
+                file=other.FileName;
+                CloseDialog(); ActivateProfile(fallback); ReloadProfiles(); RememberProfile();
             }
             catch(Exception ex) {Text("ProfileError").Text=ex.Message;}
         }

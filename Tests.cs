@@ -92,12 +92,13 @@ namespace VoxPad
             {
                 var app = new Application();
                 var ui = new App(file);
-                Assert(ui.View.Title=="VoxPad 1.5","Fenstertitel VoxPad");
+                Assert(ui.View.Title=="VoxPad 1.6","Fenstertitel VoxPad");
                 Assert(Offline.NormalizeNumbers("{\"conf\":0,955,\"end\":1,25,\"text\":\"4,5\"}")==
                     "{\"conf\":0.955,\"end\":1.25,\"text\":\"4,5\"}","Decimal commas in native speech results");
                 Assert(Offline.NormalizeNumbers("{\"conf\":1.0,\"start\":0.25}")==
                     "{\"conf\":1.0,\"start\":0.25}","Invariant JSON stays unchanged");
                 Movement();
+                TestChords();
                 Assert(ui.Config.Commands.Count==12, "Voreinstellungen");
                 Assert(ui.Config.Phrases()["Tee"].Key=="T" && ui.Config.Phrases()["vier"].Key=="4", "T und vier");
                 Assert(ui.Config.Phrases()["Nummer vier"].Key=="4" && ui.Config.Phrases()["nach rechts"].Key=="D","Längere Alternativen");
@@ -224,14 +225,43 @@ namespace VoxPad
         {
             public bool Active = true, ChangeWindow;
             public readonly List<string> Log = new List<string>();
+            public readonly HashSet<int> Down = new HashSet<int>();
+            public readonly Queue<int> Accept = new Queue<int>();
+            public readonly List<int> Batches = new List<int>();
+            readonly Keyboard.Output fake;
+            readonly Dictionary<int,string> labels=new Dictionary<int,string>();
+            readonly Dictionary<int,int> codes=new Dictionary<int,int>();
+
+            internal TestTarget()
+            {
+                var all=new Dictionary<string,int>(Keyboard.Keys) { {"Ctrl",0xA2},{"Shift",0xA0},{"Alt",0xA4} };
+                foreach(var pair in all)
+                {
+                    int scan=Scan(Keyboard.Build(pair.Value,0)[0]);
+                    codes[scan]=pair.Value; labels[scan]=pair.Key;
+                }
+                fake=new Keyboard.Output(Down.Contains,Write);
+            }
+            static int Scan(Keyboard.Input i) {return i.body.key.scan+(int)(i.body.key.flags&1)*256;}
+            int Write(Keyboard.Input[] batch)
+            {
+                Batches.Add(batch.Length);
+                int count=Accept.Count==0 ? batch.Length : Math.Min(Accept.Dequeue(),batch.Length);
+                foreach(var i in batch.Take(count))
+                {
+                    int scan=Scan(i);
+                    bool up=(i.body.key.flags&2)!=0;
+                    if(up) Down.Remove(codes[scan]); else Down.Add(codes[scan]);
+                    Log.Add((up?"-":"+")+labels[scan]);
+                }
+                if(ChangeWindow) Active=false;
+                return count;
+            }
             internal override bool IsActive { get { return Active; } }
             internal override bool Exists { get { return true; } }
             internal override Outcome SendDown(string key,out Func<bool> up)
             {
-                Log.Add("+"+key);
-                up=delegate { Log.Add("-"+key); return true; };
-                if (ChangeWindow) Active=false;
-                return Outcome.Delivered;
+                return fake.Press(key,0,()=>Active,out up);
             }
         }
 

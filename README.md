@@ -4,7 +4,7 @@
 
 [**Download VoxPad.exe for Windows x64**](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe) · [SHA-256 checksum](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe.sha256) · [Release notes](https://github.com/PepegaSan/VoxPad/releases/latest)
 
-**New in 1.5.0** · [Give each game its own commands](#game-profiles) and [install updates from GitHub](#updates) without losing your settings or voice training.
+**New in 1.6.0** · [Send a keyboard shortcut](#keyboard-shortcuts) with one spoken command. [Create multiple profiles for the same game](#game-profiles) and switch between characters without changing windows.
 
 ![VoxPad in English test mode with the input selector, recognition threshold, and the twelve default voice commands](docs/voxpad.png)
 
@@ -31,8 +31,10 @@ In-game chat is part of the same window. Stop the microphone before typing. Spee
 1. Stop listening. Next to **Profile**, choose **+ New profile** and give it a name.
 2. Select a running game window or type its executable filename, such as `ExampleGame.exe`. Select the game itself if it also has a launcher.
 3. Keep the copy option checked to start with your current commands, or clear it for a blank list. **Save** opens the new profile. Changes to the copy are independent of the original.
-4. Choose **New command**. For example, say you use **4** for a healing ability. Assign “heal” to **4** with **Tap**. Choose the key you actually use in your game. VoxPad does not read the game's action bar.
-5. Try it in **Test mode**. In **Game mode**, choosing a window loads the profile associated with its executable name. Start the microphone and switch to that exact window.
+4. Choose **New command**. For example, if you use **Shift + 4** for a healing ability, enter “heal”, choose **4** and **Tap**, then check **Shift**. Pick the binding you actually use. VoxPad does not read the game's action bar.
+5. Try it in **Test mode**. In **Game mode**, choose the game window and check the profile name. Start the microphone and switch to that exact window.
+
+**To switch characters**, create a profile called “Druid”, then choose **+ New profile** again. Keep the same EXE, name the new profile “Mage” and add your own spells. To switch, stop the microphone, select the character in **Profile** and start listening again. The selected game window stays in place. VoxPad remembers your last choice for each game and language when you next select its window. It does not detect your character.
 
 <details>
 <summary>Preview the profile editor</summary>
@@ -41,9 +43,19 @@ In-game chat is part of the same window. Stop the microphone before typing. Spee
 
 </details>
 
-The app starts in **Default**. Games without a linked profile use Default. You can link one profile per executable name per language. Two installations with the same EXE name share a profile. Only the specific foreground window you selected can receive a press. Switching away releases held keys.
+The app starts in **Default**. Games without a linked profile use Default. Each profile needs a distinct name within its game. Two installations with the same EXE name share the same list of profiles. Only the specific foreground window you selected can receive a press. Switching away releases held keys.
 
-Use the pencil button to rename, relink or delete a game profile. Profiles share voice training within the same language and prefix setting. A trained word is active only if it is in the current command list. The same phrase can trigger different keys in different games.
+Use the pencil button to rename, relink or delete a game profile. Profiles share voice training within the same language and prefix setting. A trained word is active only if it is in the current command list. The same phrase can trigger different keys for each character.
+
+## Keyboard shortcuts
+
+Choose a single key and add any combination of **Shift**, **Ctrl** and **Alt**. The editor previews the resulting shortcut before you save. In German, Ctrl is labeled **Strg**. For the German command “Verjüngung”, select **4**, **Tippen** and **Shift** to send **Shift + 4**.
+
+![Setting up the voice command heal to tap Shift and 4 together](docs/keyboard-shortcut.png)
+
+**Tap**, **Hold** and timed presses apply to the entire shortcut. The main key releases first. Two bindings using the same modifiers can share them, so you can hold **Shift + W** and tap **Shift + 4**. Release a held shortcut before using a conflicting modifier or a plain key. Holding a modifier can also affect your own keyboard input.
+
+VoxPad skips new presses while you are holding Shift, Ctrl, Alt or a Windows key on the keyboard. F8 stays reserved for stopping. Common system shortcuts such as Alt + F4, Alt + Tab and Ctrl + Esc are unavailable. Test mode displays the entire combination without pressing it.
 
 ## Default commands
 
@@ -72,7 +84,7 @@ Stop the microphone to edit a row or choose **New command**. Spell out numbers. 
 - **Hold** keeps the key down until you repeat the command, say “stop” or leave the target window.
 - **Timed** actions last from 0.5 to 30 seconds. For example, assign “short walk” to W for 3 seconds.
 
-Enable **Require “key” before commands** to say “key four” instead of “four”. In German the prefix is “Taste”. Both stop commands work without the prefix. New key presses are blocked while Ctrl, Alt or a Windows key is held.
+Enable **Require “key” before commands** to say “key four” instead of “four”. In German the prefix is “Taste”. Both stop commands work without the prefix.
 
 ## Train your own pronunciation
 
@@ -107,7 +119,9 @@ VoxPad compares each round separately and looks for two close matches within the
 
 ## Updates
 
-**Upgrading from 1.4 or earlier** — Close VoxPad and replace your EXE once with the [latest download](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe). Version 1.5.0 introduces the built-in updater.
+**Upgrading from 1.4 or earlier** — Close VoxPad and replace your EXE once with the [latest download](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe). Version 1.5.0 introduced the built-in updater.
+
+Existing single-key bindings and training continue to work in 1.6. Older versions cannot open profiles containing shortcuts. Keep a copy of your settings if you plan to downgrade.
 
 At startup, VoxPad checks the [latest stable GitHub release](https://github.com/PepegaSan/VoxPad/releases/latest) in the background. A newer version appears at the top of the window. To check manually or switch off startup checks, stop the microphone and open **Updates**. Speech recognition still works without an internet connection.
 
@@ -123,7 +137,7 @@ When you save training, VoxPad stores numerical voice features and the correspon
 
 Update checks contact GitHub without a personal access token. They do not send your bindings, game names, voice patterns or audio.
 
-Data stays in `%LOCALAPPDATA%\SprachTaste`. German default commands use `Befehle.xml`, English default commands use `Commands.en.xml`, and `language.txt` stores the language selection. Game profiles live under `Profiles\de` and `Profiles\en`. The update preference is stored in `update-check.txt`. The Vosk subfolder holds the runtime, extracted models and third-party notices.
+Data stays in `%LOCALAPPDATA%\SprachTaste`. German default commands use `Befehle.xml`, English default commands use `Commands.en.xml`, and `language.txt` stores the language selection. Game profiles live under `Profiles\de` and `Profiles\en`. Each language's `selected.txt` remembers the last profile IDs for games with multiple profiles. The update preference is stored in `update-check.txt`. The Vosk subfolder holds the runtime, extracted models and third-party notices.
 
 If you tested VoxPad 1.3, saving another round upgrades the file to the multiple-round format used from 1.4 onward. Keep a copy of your 1.3 pattern files before saving if you plan to return to 1.3.
 

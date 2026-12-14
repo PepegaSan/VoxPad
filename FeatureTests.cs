@@ -11,6 +11,71 @@ namespace VoxPad
 {
     internal static partial class Pruefung
     {
+        static void TestChords()
+        {
+            var cfg=Settings.Default();
+            var tap=new Binding("Verjüngung","Shift+4");
+            Assert(cfg.Check(tap,null)==null && L.Key(tap.Key)=="Shift + 4","German shortcut label");
+            Assert(Keyboard.Build(0xA0,0)[0].body.key.scan==0x2a && Keyboard.Build(0xA2,0)[0].body.key.scan==0x1d &&
+                Keyboard.Build(0xA4,0)[0].body.key.scan==0x38,"Left Shift, Ctrl and Alt scan codes");
+            foreach(var bad in new[]{"Shift+F8","Ctrl+Shift+Esc","Alt+Tab","Alt+F4","Shift+Alt+Leertaste","Win+4","Shift+Shift+4","4+5","Shift+"})
+                Assert(cfg.Check(new Binding("Feuer",bad),null)!=null,"Reject "+bad);
+            var keys=new HeldKeys();
+            var game=new TestTarget();
+            bool expired;
+            game.Active=false;
+            Assert(keys.Apply(tap,0,game.SendDown)==Outcome.Inactive && game.Log.Count==0,"No inactive shortcut");
+            game.Active=true;
+            foreach(int physical in new[]{0xA0,0xA1,0xA2,0xA3,0xA4,0xA5,0x5B,0x5C,0x34})
+            {
+                game.Down.Add(physical);
+                bool blocked=keys.Apply(tap,0,game.SendDown)==Outcome.Blocked;
+                Assert(blocked && game.Log.Count==0 && game.Down.SetEquals(new[]{physical}),"Leave physical key alone "+physical);
+                game.Down.Clear();
+            }
+            keys.Apply(cfg.Phrases()["vorwärts"],0,game.SendDown);
+            keys.Apply(tap,20,game.SendDown);
+            Assert(keys.HasModifiers && game.Batches.SequenceEqual(new[]{1,2}) && String.Join(",",game.Log)=="+W,+Shift,+4","One simultaneous Shift+4 batch while walking");
+            Assert(keys.Tick(74,out expired) && game.Down.Count==3 && keys.Tick(75,out expired) &&
+                !keys.HasModifiers && game.Batches.Last()==2 && game.Down.SetEquals(new[]{(int)'W'}) &&
+                String.Join(",",game.Log).EndsWith("-4,-Shift"),"Tap releases key first and keeps W down");
+            keys.ReleaseAll();game.Log.Clear();
+            var held=new Binding("Sprint","Shift+W",-1);
+            keys.Apply(held,100,game.SendDown);
+            Assert(keys.Apply(cfg.Phrases()["vorwärts"],100,game.SendDown)==Outcome.Blocked &&
+                keys.Apply(new Binding("Eis","Ctrl+5"),100,game.SendDown)==Outcome.Blocked,"Never change a different shortcut by accident");
+            keys.Apply(tap,200,game.SendDown);
+            keys.Tick(300,out expired);
+            Assert(String.Join(",",game.Log)=="+Shift,+W,+4,-4" && game.Down.Count==2,"Share Shift until last binding releases");
+            Assert(keys.Apply(held,400,game.SendDown)==Outcome.Released && String.Join(",",game.Log).EndsWith("-W,-Shift") && !game.Down.Any(),"Repeat releases the whole shortcut");
+            game.Log.Clear();
+            keys.Apply(held,500,game.SendDown);
+            keys.Apply(new Binding("Seite","Shift+D",1000),600,game.SendDown);
+            keys.Apply(held,650,game.SendDown);
+            Assert(game.Down.Count==2 && keys.Tick(1600,out expired) && expired && !game.Down.Any() &&
+                String.Join(",",game.Log)=="+Shift,+W,+D,-W,-D,-Shift","Release shared modifier after timed action");
+            game.Log.Clear();
+            keys.Apply(held,2000,game.SendDown);
+            keys.Apply(cfg.Phrases()["zurück"],2100,game.SendDown);
+            Assert(String.Join(",",game.Log)=="+Shift,+W,-W,-Shift,+S","Opposite direction releases modifiers first");
+            keys.ReleaseAll(); game.Log.Clear();
+            var multi=new Binding("Spezial","Ctrl+Shift+Alt+5",500);
+            game.ChangeWindow=true;
+            keys.Apply(multi,2500,game.SendDown);
+            Assert(!game.Active && keys.ReleaseAll() && !game.Down.Any() &&
+                String.Join(",",game.Log)=="+Ctrl,+Shift,+Alt,+5,-5,-Alt,-Shift,-Ctrl","Release in reverse order after losing focus");
+            game=new TestTarget();
+            foreach(int n in new[]{2,1,0,1}) game.Accept.Enqueue(n);
+            Assert(keys.Apply(multi,3000,game.SendDown)==Outcome.Failed && keys.Any && keys.ReleaseAll() &&
+                String.Join(",",game.Log)=="+Ctrl,+Shift,-Shift,-Ctrl" && !game.Down.Any(),"Partial press rolls back exactly the accepted keys, even after retry");
+            game.Log.Clear();
+            keys.Apply(multi,4000,game.SendDown);
+            foreach(int n in new[]{1,1,0}) game.Accept.Enqueue(n);
+            Assert(!keys.ReleaseAll() && keys.Any && keys.ReleaseAll() && String.Join(",",game.Log)=="+Ctrl,+Shift,+Alt,+5,-5,-Alt,-Shift,-Ctrl" &&
+                !game.Down.Any(),"Partial release never resends completed events");
+            Assert(keys.Apply(tap,5000,game.SendDown)==Outcome.Delivered && keys.ReleaseAll() && !game.Down.Any(),"Modifier state restored for next command");
+        }
+
         static void TestPublicRelease()
         {
             using(var cancel=new CancellationTokenSource(TimeSpan.FromMinutes(4)))
@@ -36,7 +101,7 @@ namespace VoxPad
                 {'name':'VoxPad.exe','browser_download_url':'URL/VoxPad.exe','digest':'sha256:HASH','state':'uploaded','size':110000000},
                 {'name':'VoxPad.exe.sha256','browser_download_url':'URL/VoxPad.exe.sha256','state':'uploaded','size':78}]}";
             json=json.Replace("'", "\"").Replace("HASH",sha).Replace("URL",ReleaseInfo.Releases+"/download/v1.10.0");
-            var current=new Version(1,5,0,0);
+            var current=typeof(App).Assembly.GetName().Version;
             var info=ReleaseInfo.Parse(json,current);
             Assert(info.Version==new Version(1,10,0,0),"Numeric version comparison");
             Assert(ReleaseInfo.Parse(json,info.Version)==null && ReleaseInfo.Parse(json,new Version(2,0,0,0))==null,"No same-version install or downgrade");
@@ -78,6 +143,11 @@ namespace VoxPad
             Click(ui,"UpdateBack");app.Shutdown();
         }
 
+        static void PickProfile(ComboBox picker,string name)
+        {
+            picker.SelectedItem=picker.Items.Cast<GameProfile>().Single(p=>p.Name==name);
+        }
+
         static void TestGames()
         {
             var app=new Application();
@@ -89,7 +159,7 @@ namespace VoxPad
             var original=File.ReadAllBytes(path);
             var ui=new App(path);
             Click(ui,"ProfileNew");
-            ui.Ui<TextBox>("GameName").Text="Adventure";
+            ui.Ui<TextBox>("GameName").Text="Druide";
             ui.Ui<TextBox>("GameProgram").Text="ExampleGame.exe";
             ui.Ui<CheckBox>("ProfileCopy").IsChecked=false;
             Capture(ui,"Game-profile",1064,781);
@@ -97,21 +167,56 @@ namespace VoxPad
             Assert(ui.Config.IsGameProfile && ui.Config.Commands.Count==0 && ui.Config.Program=="ExampleGame","Empty profile scoped to executable");
             Click(ui,"New");
             ui.Ui<TextBox>("Input").Text="Verjüngung";
-            ui.Ui<ComboBox>("KeyList").SelectedItem="4"; Click(ui,"Save");
-            Assert(ui.Config.Phrases()["Verjüngung"].Key=="4" && ui.Config.Commands.Count==1,"Custom command for one game");
+            ui.Ui<ComboBox>("KeyList").SelectedItem="4";
+            ui.Ui<CheckBox>("ModShift").IsChecked=true;
+            Assert(ui.Ui<TextBlock>("ChordPreview").Text=="Shift + 4","Live chord preview");
+            Capture(ui,"Chord-de",1064,781);Click(ui,"Save");
+            Assert(ui.Config.Phrases()["Verjüngung"].Key=="Shift+4" && ui.Config.Commands.Count==1,"Custom shortcut for one game");
+            ui.ProcessWord(new Heard {Command=ui.Config.Commands[0],Confidence=.95f});
+            Assert(ui.Ui<TextBlock>("LastKey").Text=="Shift + 4" && ui.Ui<TextBlock>("ResultLabel").Text=="TREFFER 1","Preview without sending keys");
+            ui.Stop();
+            Click(ui,"Train");
+            Assert(((CheckBox)ui.Ui<StackPanel>("TrainList").Children[0]).ToolTip.ToString().EndsWith("Shift + 4"),"Training shows the full chord");
+            Click(ui,"TrainCancel");
             var game=new TestTarget {Program="examplegame",Title="ExampleGame  ·  Adventure"};
             var other=new TestTarget {Program="ExampleGameTwo",Title="Other game"};
             Assert(ui.Config.Matches(game) && !ui.Config.Matches(other),"Only the exact executable matches");
             Click(ui,"ProfileNew");
-            ui.Ui<TextBox>("GameName").Text="Second";
+            Assert(ui.Ui<TextBox>("GameProgram").Text=="ExampleGame.exe" && ui.Ui<TextBox>("GameName").Text=="","Reuse EXE for another class");
+            ui.Ui<TextBox>("GameName").Text="dRUide";
             ui.Ui<TextBox>("GameProgram").Text="exampleGAME.EXE"; Click(ui,"ProfileSave");
-            Assert(ui.Ui<TextBlock>("ProfileError").Text.Length>0,"Duplicate game rejected");Click(ui,"ProfileCancel");
+            Assert(ui.Ui<TextBlock>("ProfileError").Text.Length>0,"Duplicate profile name rejected for same game");
+            ui.Ui<TextBox>("GameName").Text="Magier";Click(ui,"ProfileSave");
+            var choices=ui.Ui<ComboBox>("ProfileList");
+            Assert(ui.Config.ProfileName=="Magier" && ui.Config.Matches(game) && choices.Items.Count==3 &&
+                ui.Config.Commands.Single().Key=="Shift+4","Second class in same game with independent copy");
+            ((Button)ui.Ui<StackPanel>("Rows").Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert(ui.Ui<CheckBox>("ModShift").IsChecked==true && (string)ui.Ui<ComboBox>("KeyList").SelectedItem=="4","Reopen saved modifiers");
+            ui.Ui<TextBox>("Input").Text="Feuerball";
+            ui.Ui<ComboBox>("KeyList").SelectedItem="5";
+            ui.Ui<CheckBox>("ModShift").IsChecked=false;
+            ui.Ui<CheckBox>("ModCtrl").IsChecked=true;
+            Click(ui,"Save");
+            Assert(ui.Config.Phrases()["Feuerball"].Key=="Ctrl+5" && !ui.Config.Phrases().ContainsKey("Verjüngung"),"Mage has separate commands");
+            Click(ui,"New");
+            Assert(ui.Ui<TextBlock>("ChordPreview").Text=="1","New command resets all modifiers");
+            ui.Ui<TextBox>("Input").Text="Zauber";
+            ui.Ui<CheckBox>("ModAlt").IsChecked=true;
+            ui.Ui<ComboBox>("KeyList").SelectedItem="F4";Click(ui,"Save");
+            Assert(ui.Config.Commands.Count==1 && ui.Ui<TextBlock>("Error").Text.Length>0,"Block system shortcut in editor");
+            Click(ui,"Cancel");
             Click(ui,"Game");
             var targets=ui.Ui<ComboBox>("Windows");
             targets.ItemsSource=new[]{game,other};targets.SelectedItem=other;
             Assert(!ui.Config.IsGameProfile && !ui.Config.Phrases().ContainsKey("Verjüngung"),"Unlinked window uses default profile");
             targets.SelectedItem=game;
-            Assert(ui.Config.Phrases().ContainsKey("Verjüngung"),"Game selection automatically restores profile");
+            Assert(ui.Config.ProfileName=="Magier" && ui.Config.Phrases()["Feuerball"].Key=="Ctrl+5","Game selection restores last class");
+            PickProfile(choices,"Druide");
+            Assert(targets.SelectedItem==game && ui.Config.Commands.Single().Key=="Shift+4" &&
+                !ui.Config.Phrases().ContainsKey("Feuerball"),"Switch class without losing the target or mixing commands");
+            targets.SelectedItem=other;targets.SelectedItem=game;
+            Assert(ui.Config.ProfileName=="Druide" && targets.SelectedItem==game,"Window reselect keeps manually chosen Druid");
+            Capture(ui,"Druide-de",1064,781);
             OfflineFiles.Root=Path.Combine(Environment.CurrentDirectory,"Modell-Test");
             using(var synth=new SpeechSynthesizer())
             {
@@ -123,7 +228,7 @@ namespace VoxPad
                     string key="";
                     listener.Recognized+=h=>key=h.Command==null ? "" : h.Command.Key;
                     Feed(listener,pcm,1.0);
-                    Assert(listener.Missing=="" && key=="4","German example recognized before training");
+                    Assert(listener.Missing=="" && key=="Shift+4","German example recognized before training");
                 }
                 for(int n=0;n<3;n++) trained.Add("verjüngung",WordSound.Extract(pcm));
                 string patterns=WordPatterns.Filename(dir,false);
@@ -137,18 +242,32 @@ namespace VoxPad
                 ui.BeginListening(current,delegate{},game);
                 Assert(!ui.Ui<Button>("Updates").IsEnabled && !ui.Ui<ComboBox>("ProfileList").IsEnabled,"Profiles and install locked while listening");
                 Feed(current,pcm,1.0); Pump(400);
-                Assert(String.Join(",",game.Log)=="+4,-4","Voice command to simulated target "+String.Join(",",game.Log));
+                Assert(String.Join(",",game.Log)=="+Shift,+4,-4,-Shift" && !game.Down.Any(),"Voice command to simulated target "+String.Join(",",game.Log));
+                Assert(ui.Ui<TextBlock>("LastKey").Text=="Shift + 4","Voice match displays complete shortcut");
                 ui.Stop();
+                game.Log.Clear();
+                game.ChangeWindow=true;
+                var again=new Listener(ui.Config,true,WordPatterns.Load(patterns,ui.Config));
+                ui.BeginListening(again,delegate{},game);
+                Feed(again,pcm,1.0); Pump(400);
+                Assert(!game.Active && !game.Down.Any() && String.Join(",",game.Log)=="+Shift,+4,-4,-Shift","Focus loss releases the voice shortcut");
+                ui.Stop();game.Active=true;game.ChangeWindow=false;
+                PickProfile(choices,"Magier");
+                Assert(WordPatterns.Load(patterns,ui.Config)==null,"Druid voice pattern inactive for Mage");
             }
             var reloaded=new App(path);
             var picker=reloaded.Ui<ComboBox>("ProfileList");
-            Assert(picker.Items.Count==2 && !reloaded.Config.IsGameProfile,"Restart with default profile and saved game");
-            picker.SelectedIndex=1;
-            Assert(reloaded.Config.Phrases()["Verjüngung"].Key=="4","Independent bindings reload");
+            Assert(picker.Items.Count==3 && !reloaded.Config.IsGameProfile,"Restart with default profile and saved classes");
+            Click(reloaded,"Game");
+            var windows=reloaded.Ui<ComboBox>("Windows");
+            windows.ItemsSource=new[]{game,other};windows.SelectedItem=game;
+            Assert(reloaded.Config.ProfileName=="Magier" && reloaded.Config.Commands.Single().Key=="Ctrl+5","Remember last class across restart");
+            PickProfile(picker,"Druide");
+            Assert(reloaded.Config.Phrases()["Verjüngung"].Key=="Shift+4","Independent shortcut reload");
             Click(reloaded,"ProfileNew");
             reloaded.Ui<TextBox>("GameName").Text="Another";
             reloaded.Ui<TextBox>("GameProgram").Text="AnotherGame.exe";Click(reloaded,"ProfileSave");
-            Assert(reloaded.Config.Commands.Count==1 && picker.Items.Count==3,"Copy profile commands");
+            Assert(reloaded.Config.Commands.Count==1 && picker.Items.Count==4 && windows.SelectedItem==null,"Copy to another game clears unrelated window");
             Click(reloaded,"ProfileEdit");
             reloaded.Ui<TextBox>("GameName").Text="Different profile";
             reloaded.Ui<TextBox>("GameProgram").Text="AnotherRenamed.exe";Click(reloaded,"ProfileSave");
@@ -156,9 +275,9 @@ namespace VoxPad
             var editRow=(Button)reloaded.Ui<StackPanel>("Rows").Children[0];
             editRow.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             reloaded.Ui<ComboBox>("KeyList").SelectedItem="7"; Click(reloaded,"Save");
-            Assert(reloaded.Config.Phrases()["Verjüngung"].Key=="7","Same word, different game key");
-            picker.SelectedIndex=1;
-            Assert(reloaded.Config.Phrases()["Verjüngung"].Key=="4","Copied binding remains isolated");
+            Assert(reloaded.Config.Phrases()["Verjüngung"].Key=="Shift+7","Same word, different game key");
+            PickProfile(picker,"Druide");
+            Assert(reloaded.Config.Phrases()["Verjüngung"].Key=="Shift+4","Copied binding remains isolated");
             reloaded.Ui<ComboBox>("Locale").SelectedIndex=1;
             Assert(picker.Items.Count==1 && !reloaded.Config.IsGameProfile,"Language profiles are independent");
             var input=reloaded.Ui<ComboBox>("Device");
@@ -167,8 +286,21 @@ namespace VoxPad
             reloaded.Ui<TextBox>("GameName").Text="Adventure";
             reloaded.Ui<TextBox>("GameProgram").Text="ExampleGame.exe";
             Capture(reloaded,"Profile-en",1064,781);Click(reloaded,"ProfileCancel");
+            Click(reloaded,"New");
+            reloaded.Ui<TextBox>("Input").Text="heal";
+            reloaded.Ui<ComboBox>("KeyList").SelectedItem="4";
+            reloaded.Ui<CheckBox>("ModShift").IsChecked=true;
+            Capture(reloaded,"Shortcut-en",1064,781);
+            reloaded.Ui<CheckBox>("ModCtrl").IsChecked=true;
+            reloaded.Ui<CheckBox>("ModAlt").IsChecked=true;
+            reloaded.Ui<ComboBox>("KeyList").SelectedItem="Page Up";
+            Assert(reloaded.Ui<TextBlock>("ChordPreview").Text=="Ctrl + Shift + Alt + Page Up","English combined modifiers and key label");
+            Click(reloaded,"Save");
+            Assert(Settings.Read(L.Profile(dir)).Commands.Last().Key=="Ctrl+Shift+Alt+Bild auf","Language-independent chord storage");
             reloaded.Ui<ComboBox>("Locale").SelectedIndex=0;
-            picker.SelectedIndex=1; Click(reloaded,"ProfileEdit");Click(reloaded,"ProfileDelete");Click(reloaded,"ProfileDelete");
+            PickProfile(picker,"Magier"); Click(reloaded,"ProfileEdit");Click(reloaded,"ProfileDelete");Click(reloaded,"ProfileDelete");
+            Assert(picker.Items.Count==3 && reloaded.Config.ProfileName=="Druide" && reloaded.Config.Commands.Single().Key=="Shift+4","Delete Mage keeps Druid and its commands");
+            Click(reloaded,"ProfileEdit");Click(reloaded,"ProfileDelete");Click(reloaded,"ProfileDelete");
             Assert(picker.Items.Count==2 && File.ReadAllBytes(path).SequenceEqual(original),"Delete one profile only, default file unchanged");
             app.Shutdown();
         }

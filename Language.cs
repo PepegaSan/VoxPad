@@ -48,6 +48,8 @@ namespace VoxPad
         };
         internal static string Key(string value)
         {
+            if(value.IndexOf('+')>=0) return String.Join(" + ",Array.ConvertAll(value.Split('+'),Key));
+            if(value=="Ctrl") return T("Strg","Ctrl");
             string label;
             return English && KeyLabels.TryGetValue(value,out label) ? label : value;
         }

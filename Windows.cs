@@ -23,7 +23,14 @@ namespace VoxPad
             }
         }
         internal virtual bool IsActive { get { return Native.GetForegroundWindow() == Handle && Exists; } }
-        internal virtual Outcome SendDown(string key, out Func<bool> up) { return Keyboard.PressDown(this,key,out up); }
+        readonly Keyboard.Output output = new Keyboard.Output();
+        internal virtual Outcome SendDown(string key, out Func<bool> up)
+        {
+            uint id;
+            uint thread = Native.GetWindowThreadProcessId(Handle,out id);
+            if (thread == 0 || id != ProcessId) { up=null; return Outcome.Inactive; }
+            return output.Press(key,thread,()=>IsActive,out up);
+        }
 
         internal static List<Target> List()
         {
@@ -68,6 +75,26 @@ namespace VoxPad
     {
         internal const int HotkeyId = 0x4D2;
         internal static readonly Dictionary<string,int> Keys = MakeKeys();
+        // The last component is always one of the original key IDs. Keeping the
+        // whole chord in Taste prevents older readers from sending just its base.
+        internal static string Chord(string key,bool ctrl,bool shift,bool alt)
+        {
+            return (ctrl?"Ctrl+":"")+(shift?"Shift+":"")+(alt?"Alt+":"")+key;
+        }
+        internal static string MainKey(string chord) { return chord.Substring(chord.LastIndexOf('+')+1); }
+        internal static string Modifiers(string chord) { return chord.Substring(0,chord.LastIndexOf('+')+1); }
+        internal static bool Valid(string chord)
+        {
+            if(String.IsNullOrEmpty(chord)) return false;
+            string key=MainKey(chord);
+            return Keys.ContainsKey(key) && chord==Chord(key,chord.Contains("Ctrl+"),chord.Contains("Shift+"),chord.Contains("Alt+"));
+        }
+        internal static bool Reserved(string chord)
+        {
+            string key=MainKey(chord);
+            return (chord.Contains("Alt+") && (key=="Tab" || key=="F4" || key=="Esc" || key=="Leertaste"))
+                || (chord.Contains("Ctrl+") && key=="Esc");
+        }
         static Dictionary<string,int> MakeKeys()
         {
             var keys = new Dictionary<string,int>();
@@ -127,25 +154,90 @@ namespace VoxPad
             return new[] { down, up };
         }
 
-        internal static Outcome PressDown(Target target, string key, out Func<bool> release)
+        // One output per target. The real sender and the test sender both use
+        // the same scan codes, focus checks, partial writes and key-up ordering.
+        internal sealed class Output
         {
-            release = null;
-            uint id;
-            uint thread = Native.GetWindowThreadProcessId(target.Handle,out id);
-            if (thread == 0 || id != target.ProcessId) return Outcome.Inactive;
-            int vk = Keys[key];
-            var pair = Build(vk, thread);
-            if (pair == null) return Outcome.Failed;
-            var down = new[] {pair[0]};
-            var up = new[] {pair[1]};
-            int size = Marshal.SizeOf(typeof(Input));
-            foreach (int k in new[] { 0x11, 0x12, 0x5B, 0x5C, vk })
-                if ((GetAsyncKeyState(k) & 0x8000) != 0) return Outcome.Blocked;
-            // Ein Key-up muss auch nach dem Verlust des Fokus gesendet werden können.
-            release = delegate { return SendInput(1, up, size)==1 || SendInput(1, up, size)==1; };
-            if (!target.IsActive) return Outcome.Inactive;
-            if (SendInput(1, down, size) != 1) return Outcome.Failed;
-            return Outcome.Delivered;
+            readonly Func<int,bool> pressed;
+            readonly Func<Input[],int> send;
+            static readonly int size=Marshal.SizeOf(typeof(Input));
+            static readonly string[] names={"Ctrl+","Shift+","Alt+"};
+            static readonly int[] left={0xA2,0xA0,0xA4}, right={0xA3,0xA1,0xA5};
+            string held="";
+            int owners;
+            Input[] modifierUps;
+
+            internal Output() : this(k=>(GetAsyncKeyState(k)&0x8000)!=0,
+                batch=>(int)SendInput((uint)batch.Length,batch,size)) {}
+            internal Output(Func<int,bool> isPressed,Func<Input[],int> write)
+            {
+                pressed=isPressed; send=write;
+            }
+
+            // Retry only events that Windows has not accepted. Releases must
+            // still work after a focus change and after a partial key-down.
+            Func<bool> Release(Input[] events)
+            {
+                int offset=0;
+                return delegate
+                {
+                    for(int i=0;i<2 && offset<events.Length;i++)
+                        offset+=send(offset==0 ? events : events.Skip(offset).ToArray());
+                    return offset==events.Length;
+                };
+            }
+
+            internal Outcome Press(string chord,uint thread,Func<bool> active,out Func<bool> release)
+            {
+                release=null;
+                if(!Valid(chord) || Reserved(chord)) return Outcome.Blocked;
+                string mods=Modifiers(chord);
+                int vk=Keys[MainKey(chord)];
+                if((owners>0 && mods!=held) || pressed(0x5B) || pressed(0x5C) || pressed(vk)) return Outcome.Blocked;
+                var codes=new List<int>();
+                for(int i=0;i<names.Length;i++)
+                {
+                    // Never take ownership of a user's modifier. A second
+                    // matching chord can share our own left-hand modifier.
+                    if(pressed(right[i]) || pressed(left[i])!=held.Contains(names[i])) return Outcome.Blocked;
+                    if(owners==0 && mods.Contains(names[i])) codes.Add(left[i]);
+                }
+                codes.Add(vk);
+                var pairs=codes.Select(k=>Build(k,thread)).ToArray();
+                if(pairs.Any(p=>p==null)) return Outcome.Failed;
+                var down=pairs.Select(p=>p[0]).ToArray();
+                if(!active()) return Outcome.Inactive;
+                int sent=send(down);
+                if(sent!=down.Length)
+                {
+                    if(sent>0) release=Release(pairs.Take(sent).Reverse().Select(p=>p[1]).ToArray());
+                    return Outcome.Failed;
+                }
+                if(mods.Length!=0)
+                {
+                    if(owners==0)
+                    {
+                        held=mods;
+                        modifierUps=pairs.Take(pairs.Length-1).Reverse().Select(p=>p[1]).ToArray();
+                    }
+                    owners++;
+                }
+                Func<bool> up=null;
+                bool last=false;
+                release=delegate
+                {
+                    if(up==null)
+                    {
+                        var mainUp=new[]{pairs.Last()[1]};
+                        if(mods.Length!=0) { owners--; last=owners==0; }
+                        up=Release(last ? mainUp.Concat(modifierUps).ToArray() : mainUp);
+                    }
+                    if(!up()) return false;
+                    if(last) { held=""; modifierUps=null; }
+                    return true;
+                };
+                return Outcome.Delivered;
+            }
         }
     }
 
@@ -166,6 +258,7 @@ namespace VoxPad
             {"Links","Rechts"},{"Rechts","Links"},{"Oben","Unten"},{"Unten","Oben"}
         };
         internal bool Any { get { return active.Count > 0; } }
+        internal bool HasModifiers { get { return active.Values.Any(e=>e.Command.Key.Contains("+")); } }
         internal IEnumerable<Binding> Held { get { return active.Values.Where(e=>e.Command.Duration!=0).Select(e=>e.Command); } }
         internal static Outcome Simulate(string key, out Func<bool> release)
         {
@@ -175,17 +268,25 @@ namespace VoxPad
         internal Outcome Apply(Binding cmd, long now, PressDown down)
         {
             Entry existing;
-            if (active.TryGetValue(cmd.Key, out existing))
+            var key=Keyboard.MainKey(cmd.Key);
+            var mods=Keyboard.Modifiers(cmd.Key);
+            if (active.TryGetValue(key, out existing))
             {
-                if (existing.Command.Duration == 0 || cmd.Duration == 0) return Outcome.Blocked;
-                return Release(cmd.Key) ? Outcome.Released : Outcome.Failed;
+                if (existing.Command.Key!=cmd.Key || existing.Command.Duration == 0 || cmd.Duration == 0) return Outcome.Blocked;
+                return Release(key) ? Outcome.Released : Outcome.Failed;
             }
-            string opposite;
-            if (cmd.Duration != 0 && opposites.TryGetValue(cmd.Key,out opposite) && !Release(opposite))
-                return Outcome.Failed;
+            string opposite=null;
+            if(cmd.Duration!=0) opposites.TryGetValue(key,out opposite);
+            foreach(var pair in active)
+            {
+                string other=Keyboard.Modifiers(pair.Value.Command.Key);
+                if(pair.Key!=opposite && other.Length>0 && other!=mods) return Outcome.Blocked;
+            }
+            if (opposite!=null && !Release(opposite)) return Outcome.Failed;
             var entry = new Entry { Command=cmd, Until=cmd.Duration==-1 ? long.MaxValue : now+(cmd.Duration==0 ? 55 : cmd.Duration) };
             var result = down(cmd.Key, out entry.Up);
-            if (result==Outcome.Delivered || result==Outcome.Preview) active.Add(cmd.Key,entry);
+            if (result==Outcome.Delivered || result==Outcome.Preview) active.Add(key,entry);
+            else if(entry.Up!=null && !entry.Up()) active.Add(key,entry);
             return result;
         }
         bool Release(string key)

@@ -88,7 +88,7 @@ namespace VoxPad
                 int examples=storedPatterns.Count(word);
                 string countLabel=examples+L.T(" Beispiele"," samples");
                 var row=new DockPanel {LastChildFill=true};
-                var key=new TextBlock {Text=L.Key(b.Key),Foreground=pale,FontWeight=FontWeights.SemiBold,MinWidth=64,TextAlignment=TextAlignment.Right};
+                var key=new TextBlock {Text=L.Key(b.Key),Foreground=pale,FontWeight=FontWeights.SemiBold,MinWidth=54,Margin=new Thickness(10,0,0,0),TextAlignment=TextAlignment.Right};
                 DockPanel.SetDock(key,Dock.Right);row.Children.Add(key);
                 if(examples>0)
                 {

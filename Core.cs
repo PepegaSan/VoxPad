@@ -75,7 +75,8 @@ namespace VoxPad
             if (item.Word.Length < 1 || item.Word.Length > 40 ||
                 !Regex.IsMatch(item.Word, @"^\p{L}+(?:[ -]\p{L}+)*$"))
                 return L.T("Nutze Buchstaben und Leerzeichen, z. B. „vier“ oder „Karte öffnen“.","Use words like “four” or “open map” without numbers.");
-            if (!Keyboard.Keys.ContainsKey(item.Key) || !Binding.Actions.ContainsKey(item.Duration)) return L.T("Wähle eine Taste und eine Aktion aus.","Choose a key and an action.");
+            if (!Keyboard.Valid(item.Key) || !Binding.Actions.ContainsKey(item.Duration)) return L.T("Wähle eine Taste und eine Aktion aus.","Choose a key and an action.");
+            if (Keyboard.Reserved(item.Key)) return L.T("Diese Kombination steuert Windows. Wähle eine andere.","This shortcut controls Windows. Choose another combination.");
             var sound = Binding.Spoken(item.Word);
             if (new[] { StopWord, ReleaseWord, "Stop" }.Contains(sound, StringComparer.OrdinalIgnoreCase))
                 return L.T("„Mikrofon aus“ und „Stopp“ sind reserviert.","“Microphone off” and “stop” are reserved.");

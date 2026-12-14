@@ -19,7 +19,7 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("VoxPad")]
 [assembly: AssemblyDescription("Offline voice commands for the keyboard")]
 [assembly: AssemblyProduct("VoxPad")]
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace VoxPad
@@ -162,6 +162,13 @@ namespace VoxPad
                 Ui<UniformGrid>("Meter").Children.Add(bar);
             }
             KeyList.ItemsSource = Keyboard.Keys.Keys.Select(L.Key).ToList();
+            KeyList.SelectionChanged+=delegate { UpdateChord(); };
+            foreach(string name in new[]{"ModShift","ModCtrl","ModAlt"})
+            {
+                var modifier=Ui<CheckBox>(name);
+                modifier.Checked+=delegate { UpdateChord(); };
+                modifier.Unchecked+=delegate { UpdateChord(); };
+            }
             ActionList.ItemsSource = Binding.Actions.Values.ToList();
             ActionList.SelectionChanged += delegate
             {
@@ -328,7 +335,7 @@ namespace VoxPad
         {
             Text("LastWord").Text = L.Quote(b.Phrase(Config.Prefix));
             Text("LastWord").ToolTip = b.Phrase(Config.Prefix);
-            Text("LastWord").FontSize = b.Phrase(Config.Prefix).Length > 11 ? 18 : 24;
+            Text("LastWord").FontSize = b.Phrase(Config.Prefix).Length > 11 || b.Key.Contains("+") ? 18 : 24;
             Text("LastKey").Text = L.Key(b.Key);
             Text("ResultLabel").Text = confidence.HasValue ? L.T("ZULETZT ERKANNT","LAST MATCH") : L.T("VORSCHAU","PREVIEW");
             Text("Confidence").Text = confidence.HasValue ? Math.Round(confidence.Value*100)+" %" : "";
@@ -348,25 +355,28 @@ namespace VoxPad
             Ui<Border>("Track").Background = Config.Prefix ? green : ColorOf("#455165");
             Ui<Ellipse>("Knob").HorizontalAlignment = Config.Prefix ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             Ui<Ellipse>("Knob").Fill = Config.Prefix ? dark : Brushes.White;
+            var keyWidth=new GridLength(Math.Min(208,Math.Max(112,Config.Commands.Select(b=>L.Key(b.Key).Length*7+40).DefaultIfEmpty(0).Max())));
+            Ui<ColumnDefinition>("KeyColumn").Width=keyWidth;
             foreach (var b in Config.Commands)
             {
                 string aliases=Config.Prefix ? "" : String.Join(" / ",Settings.Alternatives(b.Word).Where(a=>!Config.Commands.Any(x=>String.Equals(x.Word,a,StringComparison.OrdinalIgnoreCase))));
                 var row = new Button { Height=44, Padding=new Thickness(0), Background=Brushes.Transparent,
                     HorizontalContentAlignment=HorizontalAlignment.Stretch, VerticalContentAlignment=VerticalAlignment.Stretch,
-                    FontWeight=FontWeights.Normal, ToolTip=L.T("Bearbeiten · ","Edit · ")+b.Phrase(Config.Prefix)
+                    FontWeight=FontWeights.Normal, ToolTip=L.T("Bearbeiten · ","Edit · ")+b.Phrase(Config.Prefix)+"   →   "+L.Key(b.Key)
                         +(aliases=="" ? "" : L.T("\nAuch möglich · ","\nAlso works · ")+aliases) };
                 var grid = new Grid { Margin=new Thickness(13,0,9,0) };
                 grid.ColumnDefinitions.Add(new ColumnDefinition());
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(112) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width=keyWidth });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(120) });
                 var word = new TextBlock { Text=b.Phrase(Config.Prefix), FontSize=16, TextTrimming=TextTrimming.CharacterEllipsis,
                     VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(0,0,44,0) };
                 grid.Children.Add(word);
                 var arrow = Glyph("\uE72A", 14, 19, ColorOf("#6F829B"));
                 grid.Children.Add(arrow);
-                var cap = new Border { Style=(Style)View.FindResource("Cap"), Child=new TextBlock {
+                var cap = new Border { Style=(Style)View.FindResource("Cap"), MaxWidth=keyWidth.Value-10,
+                    Child=new Viewbox { StretchDirection=StretchDirection.DownOnly, HorizontalAlignment=HorizontalAlignment.Center, Child=new TextBlock {
                     Text=L.Key(b.Key), FontWeight=FontWeights.SemiBold, FontSize=14, HorizontalAlignment=HorizontalAlignment.Center,
-                    Foreground=pale, VerticalAlignment=VerticalAlignment.Center } };
+                    Foreground=pale, VerticalAlignment=VerticalAlignment.Center } } };
                 Grid.SetColumn(cap,1); grid.Children.Add(cap);
                 var action = new TextBlock { Text=b.ActionName, Foreground=b.Duration==0 ? soft : green, VerticalAlignment=VerticalAlignment.Center, FontSize=14 };
                 Grid.SetColumn(action,2); grid.Children.Add(action);
@@ -408,15 +418,29 @@ namespace VoxPad
             Btn("Remove").Content = L.T("Löschen","Delete");
             Show("Remove", b != null && (Config.IsGameProfile || Config.Commands.Count > 1));
             Input.Text = b == null ? "" : b.Word;
-            KeyList.SelectedItem = b == null ? "1" : L.Key(b.Key);
+            string key=b==null ? "1" : b.Key;
+            KeyList.SelectedItem=L.Key(Keyboard.MainKey(key));
+            Ui<CheckBox>("ModCtrl").IsChecked=key.Contains("Ctrl+");
+            Ui<CheckBox>("ModShift").IsChecked=key.Contains("Shift+");
+            Ui<CheckBox>("ModAlt").IsChecked=key.Contains("Alt+");
+            UpdateChord();
             ActionList.SelectedItem = Binding.Actions[b == null ? 0 : b.Duration];
             Dialog(false);
             Input.Focus(); Input.SelectAll();
         }
+        string SelectedChord()
+        {
+            return Keyboard.Chord(L.KeyId(KeyList.SelectedItem as string ?? ""),
+                Ui<CheckBox>("ModCtrl").IsChecked==true,Ui<CheckBox>("ModShift").IsChecked==true,Ui<CheckBox>("ModAlt").IsChecked==true);
+        }
+        void UpdateChord()
+        {
+            Text("ChordPreview").Text=KeyList.SelectedIndex<0 ? "" : L.Key(SelectedChord());
+        }
         void Save()
         {
             var duration = Binding.Actions.First(x=>x.Value==(string)ActionList.SelectedItem).Key;
-            var cmd = new Binding(Binding.Clean(Input.Text), L.KeyId(KeyList.SelectedItem as string ?? ""), duration);
+            var cmd = new Binding(Binding.Clean(Input.Text), SelectedChord(), duration);
             string error = Config.Check(cmd, editing);
             if (error != null) { Text("Error").Text = error; return; }
             if (editing == null) Config.Commands.Add(cmd);
@@ -617,7 +641,7 @@ namespace VoxPad
                 case Outcome.Weak: Status(L.T("Erkannt mit ","Matched at ")+Math.Round(word.Confidence*100)+L.T(" % · benötigt "," % · required ")+Config.Threshold+" %",warn); break;
                 case Outcome.Preview: Status(word.Command.Duration==0 ? L.T("Im Test erkannt · keine Eingabe","Test match · no keys sent") : "Test · "+hold,green); break;
                 case Outcome.Inactive: Status(L.T("Spielfenster nicht aktiv · keine Eingabe","Game window inactive · no keys sent"),warn); break;
-                case Outcome.Blocked: Status(L.T("Taste schon gedrückt oder Strg, Alt oder Win aktiv.","Key already held or Ctrl, Alt or Win active."),warn); break;
+                case Outcome.Blocked: Status(L.T("Taste belegt oder andere Zusatztaste aktiv.","Key already held or conflicting modifier active."),warn); break;
                 case Outcome.Delivered: Status(word.Command.Duration==0 ? L.T("Tastendruck an Windows gesendet.","Key press sent to Windows.") : hold,green); break;
                 case Outcome.Released: Status(L.Key(word.Command.Key) + L.T(" losgelassen"," released"),green); break;
                 default: Stop(); Status(L.T("Windows hat die Eingabe blockiert. Mikrofon aus.","Windows blocked input. Microphone off."),warn); break;
@@ -656,7 +680,9 @@ namespace VoxPad
                 if (keys.ReleaseAll()) { timer.Stop(); RefreshHeld(); }
                 return;
             }
-            if (handle!=IntPtr.Zero && !registered && Keyboard.StopPressed) { Stop(); return; }
+            // A held shortcut can turn the registered F8 hotkey into Shift+F8,
+            // Ctrl+F8, etc. Keep the stop key available during the whole hold.
+            if (handle!=IntPtr.Zero && (!registered || keys.HasModifiers) && Keyboard.StopPressed) { Stop(); return; }
             if (game)
             {
                 if (!target.Exists) { Stop(); RefreshTargets(); Status(L.T("Spielfenster geschlossen. Mikrofon aus.","Game window closed. Microphone off."),soft); return; }
