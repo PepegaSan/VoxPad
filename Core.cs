@@ -82,7 +82,23 @@ namespace VoxPad
         {
             var result = new Dictionary<string,Binding>(StringComparer.OrdinalIgnoreCase);
             foreach (var b in Commands) result.Add(Binding.Spoken(b.Phrase(Prefix)), b);
+            // Explicit custom commands always take precedence. Only add longer
+            // forms when their single-word command is already configured.
+            if(!Prefix)
+                foreach(var b in Commands)
+                    foreach(var alias in Alternatives(b.Word))
+                        if(!result.ContainsKey(alias)) result.Add(alias,b);
             return result;
+        }
+        internal static IEnumerable<string> Alternatives(string word)
+        {
+            string value=word.ToLowerInvariant();
+            string digits=L.T("null eins zwei drei vier fünf sechs sieben acht neun zehn",
+                              "zero one two three four five six seven eight nine ten");
+            if(digits.Split(' ').Contains(value))
+                yield return L.T("Nummer ","number ")+value;
+            if(value==L.T("links","left") || value==L.T("rechts","right"))
+                yield return L.T("nach ","move ")+value;
         }
 
         internal static Settings Read(string path)
@@ -128,7 +144,8 @@ namespace VoxPad
         internal Binding Command;
         internal string Phrase;
         internal float Confidence;
-        internal bool Stop, Release;
+        internal bool Stop, Release, Personal;
+        internal int Repetitions=1;
     }
 
     // Ein eigener Erkenner pro laufender Sitzung. Keine Diktatgrammatik.
@@ -146,7 +163,7 @@ namespace VoxPad
         PcmStream stream;
         internal string Missing {get {return offline==null ? "" : String.Join(", ",offline.Missing);}}
 
-        internal Listener(Settings cfg,bool useVosk=false)
+        internal Listener(Settings cfg,bool useVosk=false,WordPatterns personal=null)
         {
             var lang = L.SpeechCulture;
             phrases = cfg.Phrases();
@@ -154,6 +171,11 @@ namespace VoxPad
             if(useVosk)
             {
                 offline=new Offline(grammar,delegate {if(Began!=null) Began();},Handle);
+                if(personal!=null && personal.Prefix==cfg.Prefix)
+                {
+                    offline.Patterns=personal;
+                    if(!cfg.Prefix) offline.Missing.RemoveAll(w=>personal.Words.ContainsKey(w.ToLowerInvariant()));
+                }
                 return;
             }
             var info = SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault(r => r.Culture.Name == lang.Name);
@@ -183,11 +205,25 @@ namespace VoxPad
         void Handle(string text,float score)
         {
             Binding cmd;
+            int count=1;
+            if(!phrases.ContainsKey(text))
+            {
+                var tokens=text.Split(' ');
+                for(int n=2;n<=tokens.Length && n<=6;n++)
+                {
+                    if(tokens.Length%n!=0) continue;
+                    string single=String.Join(" ",tokens.Take(tokens.Length/n));
+                    if(!String.Equals(text,String.Join(" ",Enumerable.Repeat(single,n)),StringComparison.OrdinalIgnoreCase)) continue;
+                    if(!phrases.ContainsKey(single) && !String.Equals(single,Settings.ReleaseWord,StringComparison.OrdinalIgnoreCase)
+                        && !String.Equals(single,Settings.StopWord,StringComparison.OrdinalIgnoreCase)) continue;
+                    text=single; count=n; break;
+                }
+            }
             bool stop = String.Equals(text, Settings.StopWord, StringComparison.OrdinalIgnoreCase);
             bool release = String.Equals(text, Settings.ReleaseWord, StringComparison.OrdinalIgnoreCase);
             if (phrases.TryGetValue(text,out cmd) || stop || release)
             {
-                if (Recognized!=null) Recognized(new Heard { Command=cmd, Stop=stop, Release=release, Phrase=text, Confidence=score });
+                if (Recognized!=null) Recognized(new Heard { Command=cmd, Stop=stop, Release=release, Phrase=text, Confidence=score, Repetitions=count, Personal=offline!=null && offline.PersonalMatch });
             }
             else if (Rejected!=null) Rejected(text);
         }
@@ -203,7 +239,7 @@ namespace VoxPad
             Prepare();
             input=new AudioInput(mic,Feed,delegate(Exception e){if(Ended!=null) Ended(e);});
         }
-        internal void Feed(byte[] chunk)
+        internal static double Rms(byte[] chunk)
         {
             double power=0;
             for(int i=0;i+1<chunk.Length;i+=2)
@@ -211,7 +247,11 @@ namespace VoxPad
                 double v=BitConverter.ToInt16(chunk,i);
                 power+=v*v;
             }
-            double rms=Math.Sqrt(power/Math.Max(1,chunk.Length/2));
+            return Math.Sqrt(power/Math.Max(1,chunk.Length/2));
+        }
+        internal void Feed(byte[] chunk)
+        {
+            double rms=Rms(chunk);
             int value=(int)Math.Max(0,Math.Min(100,(20*Math.Log10(Math.Max(1,rms)/32768.0)+70)*100/70));
             if(Level!=null) Level(value);
             if(offline!=null) offline.Push(chunk,rms);

@@ -19,12 +19,12 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("VoxPad")]
 [assembly: AssemblyDescription("Offline voice commands for the keyboard")]
 [assembly: AssemblyProduct("VoxPad")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace VoxPad
 {
-    internal sealed class App
+    internal sealed partial class App
     {
         internal readonly Window View;
         string file;
@@ -47,6 +47,8 @@ namespace VoxPad
         int level;
         int shown = -1;
         int hits;
+        Heard repeat;
+        long repeatDue;
         bool refreshing;
         long lastSound, lastAdvice;
         HwndSource source;
@@ -70,9 +72,9 @@ namespace VoxPad
                     var app = new Application();
                     var ui = new App(L.Profile(dir));
                     app.DispatcherUnhandledException += delegate { ui.keys.ReleaseAll(); };
-                    app.SessionEnding += delegate { ui.Stop(); };
+                    app.SessionEnding += delegate { ui.EndTraining(); ui.Stop(); };
                     try { app.Run(ui.View); }
-                    finally { ui.Stop(); }
+                    finally { ui.EndTraining(); ui.Stop(); }
                 }
                 catch (Exception ex)
                 {
@@ -131,7 +133,7 @@ namespace VoxPad
             {
                 if (loadFailed) MessageBox.Show(View, L.T("Die gespeicherten Befehle sind nicht lesbar. Die Standardbelegung ist für diese Sitzung aktiv. Die bestehende Datei bleibt erhalten.\n\n","Could not read your commands. Default commands are in use for this session. The original file is unchanged.\n\n")+file, "VoxPad");
             };
-            View.Closing += delegate { Stop(); };
+            View.Closing += delegate { EndTraining(); Stop(); };
             View.Activated += delegate { if (Running && game) LostTarget(); };
             View.Closed += delegate { if (source != null && !source.IsDisposed) source.RemoveHook(Hotkey); };
             View.PreviewKeyDown += OnKey;
@@ -192,6 +194,7 @@ namespace VoxPad
                 if (!Running) ResetPreview();
             };
             Click("Start", delegate { if (Running) Stop(); else Start(); });
+            SetupTraining();
             Click("New", delegate { Edit(null); });
             Click("Cancel", CloseDialog);
             Click("Save", Save);
@@ -330,9 +333,11 @@ namespace VoxPad
             Ui<Ellipse>("Knob").Fill = Config.Prefix ? dark : Brushes.White;
             foreach (var b in Config.Commands)
             {
+                string aliases=Config.Prefix ? "" : String.Join(" / ",Settings.Alternatives(b.Word).Where(a=>!Config.Commands.Any(x=>String.Equals(x.Word,a,StringComparison.OrdinalIgnoreCase))));
                 var row = new Button { Height=44, Padding=new Thickness(0), Background=Brushes.Transparent,
                     HorizontalContentAlignment=HorizontalAlignment.Stretch, VerticalContentAlignment=VerticalAlignment.Stretch,
-                    FontWeight=FontWeights.Normal, ToolTip=L.T("Bearbeiten · ","Edit · ")+b.Phrase(Config.Prefix) };
+                    FontWeight=FontWeights.Normal, ToolTip=L.T("Bearbeiten · ","Edit · ")+b.Phrase(Config.Prefix)
+                        +(aliases=="" ? "" : L.T("\nAuch möglich · ","\nAlso works · ")+aliases) };
                 var grid = new Grid { Margin=new Thickness(13,0,9,0) };
                 grid.ColumnDefinitions.Add(new ColumnDefinition());
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(112) });
@@ -366,10 +371,15 @@ namespace VoxPad
         void Dialog(bool help)
         {
             Ui<Grid>("Page").IsEnabled = false;
-            Show("Overlay",true); Show("HelpPanel",help); Show("EditPanel",!help);
+            Show("Overlay",true); Show("HelpPanel",help); Show("EditPanel",!help); Show("TrainPanel",false);
             if (help) Btn("GotIt").Focus();
         }
-        void CloseDialog() { Show("Overlay",false); Ui<Grid>("Page").IsEnabled = true; editing = null; Btn("Start").Focus(); }
+        void CloseDialog()
+        {
+            EndTraining(); pendingPatterns=null; captureFactory=null; storedPatterns=null;
+            Show("TrainPanel",false); Show("Overlay",false);
+            Ui<Grid>("Page").IsEnabled = true; editing = null; Btn("Start").Focus();
+        }
         void Edit(Binding b)
         {
             if (Running) return;
@@ -405,6 +415,7 @@ namespace VoxPad
         }
         void OnKey(object obj, KeyEventArgs e)
         {
+            if(e.Key==Key.F8 && trainingInput!=null) { e.Handled=true; CloseDialog(); return; }
             if (e.Key==Key.F8 && Running) { e.Handled = true; Stop(); return; }
             if (!Ui<Grid>("Overlay").IsVisible || KeyList.IsDropDownOpen || ActionList.IsDropDownOpen) return;
             if (e.Key==Key.Escape) { e.Handled = true; CloseDialog(); }
@@ -422,7 +433,7 @@ namespace VoxPad
 
         void SetControls(bool on)
         {
-            foreach (var name in new[] {"Game","Test","Prefix","Reload","Windows","Help","Device","EngineKind","RefreshDevices","Locale"})
+            foreach (var name in new[] {"Game","Test","Prefix","Reload","Windows","Help","Device","EngineKind","RefreshDevices","Locale","Train"})
                 Ui<UIElement>(name).IsEnabled = !on;
             Btn("New").IsEnabled = !on && Config.Commands.Count < Settings.MaxCount;
             foreach (var row in rows.Values)
@@ -462,12 +473,12 @@ namespace VoxPad
             }
             try
             {
-                var current = new Listener(Config,!Config.WindowsEngine);
+                var current = new Listener(Config,!Config.WindowsEngine,ReadPatterns());
                 if(!String.IsNullOrEmpty(current.Missing))
                 {
                     string words=current.Missing;
                     current.Dispose();
-                    MessageBox.Show(View,L.T("Diese Wörter fehlen im deutschen Vosk-Modell. Wähle oben „Windows“ oder ändere die Wörter.\n\n","The English model does not know these words. Select Windows or change the commands.\n\n")+words,"VoxPad");
+                    MessageBox.Show(View,L.T("Diese Befehle fehlen im Vosk-Modell. Nutze das Stimmtraining ohne Vorsatz, wähle andere Wörter oder wechsle zur Windows-Erkennung.\n\n","Vosk does not know these commands. Try voice training with the prefix off, change the commands or select Windows speech recognition.\n\n")+words,"VoxPad");
                     return;
                 }
                 registered = Native.RegisterHotKey(handle, Keyboard.HotkeyId, 0x4000, 0x77);
@@ -489,7 +500,7 @@ namespace VoxPad
             game=chosen!=null;
             listener = current;
             canSend = false;
-            hits=0;
+            hits=0;repeat=null;
             lastSound=clock.ElapsedMilliseconds;
             lastAdvice=0;
             current.Level += v => Post(current, delegate { level = Math.Max(level, v); if(v>6) lastSound=clock.ElapsedMilliseconds; });
@@ -497,7 +508,7 @@ namespace VoxPad
             current.Rejected += candidate => Post(current, delegate
             {
                 canSend = false;
-                lastAdvice=clock.ElapsedMilliseconds+1700;
+                lastAdvice=clock.ElapsedMilliseconds+3500;
                 bool isolated=!String.IsNullOrEmpty(candidate) && candidate.Length<=15 && !candidate.Contains(" ") && candidate!="[unk]";
                 Text("Signal").Text=Config.Prefix ? L.T("Sag zuerst „Taste“, dann den Befehl.","Say “key” before the command.") :
                     (isolated && !game ? L.T("„","“")+candidate+L.T("“ gehört · kein Befehl","” heard · no matching command") : L.T("Ton gehört · kein passender Befehl","Speech detected · no matching command"));
@@ -533,6 +544,11 @@ namespace VoxPad
         {
             bool ok = canSend && target != null && target.IsActive;
             canSend = false;
+            ApplyWord(word,ok);
+        }
+        void ApplyWord(Heard word,bool ok)
+        {
+            repeat=null;
             var outcome = Decision.Evaluate(word, Config.Threshold, game, ok, k => keys.Apply(word.Command,clock.ElapsedMilliseconds,target.SendDown));
             if (outcome == Outcome.Stop) { Stop(); return; }
             lastAdvice=0;
@@ -551,8 +567,25 @@ namespace VoxPad
                 outcome = keys.Apply(word.Command,clock.ElapsedMilliseconds,HeldKeys.Simulate);
             Preview(word.Command,word.Confidence);
             bool hit = outcome == Outcome.Preview || outcome == Outcome.Delivered;
-            if(hit || outcome==Outcome.Released) hits++;
-            if(!game) Text("ResultLabel").Text=outcome==Outcome.Weak ? L.T("UNTER SCHWELLE","BELOW THRESHOLD") : L.T("TREFFER ","MATCH ")+hits;
+            if(hit || outcome==Outcome.Released)
+            {
+                hits++;
+                if(word.Repetitions>1)
+                {
+                    // Space distinct spoken repeats past key-up. Each still goes
+                    // through normal input checks. Never queue across a focus loss.
+                    repeat=new Heard {Command=word.Command,Phrase=word.Phrase,Confidence=word.Confidence,Repetitions=word.Repetitions-1,Personal=word.Personal};
+                    repeatDue=clock.ElapsedMilliseconds+155;
+                }
+                Text("ResultLabel").Text=L.T("TREFFER ","MATCH ")+hits;
+                if(word.Personal)
+                {
+                    lastAdvice=clock.ElapsedMilliseconds+1900;
+                    Text("Signal").Text=L.T("Mit deinem Sprachmuster erkannt","Matched your voice pattern");
+                    Text("Signal").Foreground=green;
+                }
+            }
+            if(outcome==Outcome.Weak) Text("ResultLabel").Text=L.T("UNTER SCHWELLE","BELOW THRESHOLD");
             flashEnd = hit && word.Command.Duration==0 ? DateTime.UtcNow.AddMilliseconds(550) : DateTime.MinValue;
             RefreshHeld(flashEnd == DateTime.MinValue ? null : word.Command);
             string hold = word.Command.Duration==-1 ? L.T("Gehalten bis „Stopp“ oder Wiederholung","Held until “stop” or a repeat command") : L.T("Halten für ","Hold for ") + word.Command.ActionName;
@@ -580,7 +613,7 @@ namespace VoxPad
 
         void LostTarget()
         {
-            canSend=false;
+            canSend=false; repeat=null;
             if (!keys.Any) return;
             if (!keys.ReleaseAll()) { Stop(); return; }
             RefreshHeld();
@@ -615,6 +648,11 @@ namespace VoxPad
                 if (!keys.Tick(now,out expired)) { Stop(); return; }
                 if (expired) { RefreshHeld(); Status(L.T("Zeit abgelaufen · Taste losgelassen","Timer ended · key released"),soft); }
             }
+            if(repeat!=null && now>=repeatDue)
+            {
+                ApplyWord(repeat,!game || (target!=null && target.IsActive));
+                if(!Running) return;
+            }
             if (now >= nextLevel)
             {
                 if(now>lastAdvice)
@@ -637,7 +675,7 @@ namespace VoxPad
         void Stop()
         {
             var old = listener;
-            listener = null; canSend = false;
+            listener = null; canSend = false; repeat=null;
             bool released = keys.ReleaseAll();
             if (released) timer.Stop();
             else timer.Start();

@@ -2,19 +2,21 @@
 
 **Offline voice commands for Windows games and apps.** Say “four” to tap **4**. Say “forward” to hold **W**, add “right” for **W + D**, then say “stop” to release both keys. You can change the words, keys and hold times.
 
-[**Download VoxPad.exe for Windows x64**](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe) · [Release notes and checksums](https://github.com/PepegaSan/VoxPad/releases/latest)
+[**Download VoxPad.exe for Windows x64**](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe) · [SHA-256 checksum](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe.sha256) · [Release notes](https://github.com/PepegaSan/VoxPad/releases/latest)
+
+**New in 1.4.0** · [Train any command](#train-your-own-pronunciation) in English or German. Each saved round adds three examples of your pronunciation and keeps your earlier ones.
 
 ![VoxPad in English test mode with the input selector, recognition threshold, and the twelve default voice commands](docs/voxpad.png)
 
 ## Install and try it
 
-1. On a 64-bit Windows 10 or 11 PC with .NET Framework 4.7.2 or newer, download **VoxPad.exe** from [Releases](https://github.com/PepegaSan/VoxPad/releases). The standalone app includes both speech models. It needs no installer, Python, account or API key.
+1. Download [VoxPad.exe](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe) on a 64-bit Windows 10 or 11 PC with .NET Framework 4.7.2 or newer. The standalone app includes both speech models. It needs no installer, Python, account or API key.
 2. Save the EXE in a folder you want to keep and open it. This release is unsigned. The microphone is off and **Test mode** is selected at launch.
 3. Choose **English** or **Deutsch** in the top-right menu. The menu controls both the interface and the spoken commands. Each language keeps its own command list and settings. Stop the microphone before switching.
 4. Choose your microphone at the top. A virtual input such as NVIDIA Broadcast works as an input device. Start with **Vosk**, which runs locally and can work offline.
 5. Click **Start microphone**. The first start unpacks the selected speech model. Say **“four”** once and pause briefly. Look for **MATCH 1** and **4**. Test mode displays the result without sending any keys.
 
-If the download page offers a source archive, use the separate **VoxPad.exe** asset to run the app. A SHA-256 checksum is also listed on the release page.
+To check the download, run `Get-FileHash .\VoxPad.exe -Algorithm SHA256` in PowerShell from the download folder. Compare the result with [VoxPad.exe.sha256](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe.sha256). The source archives on the release page contain the build script and tests.
 
 ## Use it in a game
 
@@ -39,6 +41,10 @@ In-game chat is part of the same window. Stop the microphone before typing. Spee
 
 You can combine perpendicular directions. If W and D are held, say “right” again to release D and keep W down. Opposite directions replace each other.
 
+VoxPad can process up to six identical commands spoken together. “Four four” taps 4 twice. If D is free, “right right” presses and releases it. A focus change cancels pending repeats. A short pause between commands helps the recognizer separate them.
+
+With the prefix off, try **“number four”**, **“number five”** or **“move right”**. German examples include **“Nummer vier”**, **“Nummer fünf”**, **“Nummer sechs”** and **“nach rechts”**. These alternatives only work for commands already in your list. Custom phrases take priority.
+
 ## Customize your controls
 
 Stop the microphone to edit a row or choose **New command**. Spell out numbers. You can map several phrases to the same key.
@@ -49,6 +55,26 @@ Stop the microphone to edit a row or choose **New command**. Spell out numbers. 
 
 Enable **Require “key” before commands** to say “key four” instead of “four”. In German the prefix is “Taste”. Both stop commands work without the prefix. New key presses are blocked while Ctrl, Alt or a Windows key is held.
 
+## Train your own pronunciation
+
+<details>
+<summary>Preview the voice training window</summary>
+
+![Voice training with the default command list and a choice of individual or all commands](docs/voice-training.png)
+
+</details>
+
+1. Stop listening, select **Vosk** and choose the microphone you normally use. Keep the same input and audio filters when you play.
+2. Click **Voice training**. Choose any commands from your list, including your own phrases. **None** clears the selection. **All** selects the entire list. If two words sound alike, training both helps VoxPad compare them.
+3. Select **Start training**. Say the displayed command three times at your usual volume, waiting for the prompt to change each time. **Retry this command** restarts the current word. Training sends no keystrokes.
+4. The microphone turns off after the last sample. **Save** adds three examples for each selected command and finishes training. **Save and repeat** saves the round and turns the microphone back on for the same commands. You can also train the same command again later. The sample count next to each phrase increases from 3 to 6, 9 and so on.
+5. Try a slightly different speaking pace in another round. Verify the results in **Test mode**. Cancel, F8, leaving the window during capture or one minute without an accepted sample discards only the unsaved round.
+6. To clear all rounds for a command, select it in **Voice training**, click **Delete patterns** and confirm. Other commands and your key bindings stay in place.
+
+Patterns help Vosk compare short sounds. The message under the level meter tells you when a pattern has helped. Similar words or a missing initial sound can still lead to a missed or mistaken command. The confidence threshold still applies. The Windows engine does not use this training. Languages and prefix modes have separate patterns. With the prefix enabled, say the whole phrase including “key” or “Taste”.
+
+VoxPad compares each round separately and looks for two close matches within the same round. Training a second phrase on the same key keeps the two phrases separate. More examples can help with variations in pronunciation. Accuracy can still vary, especially with background noise.
+
 ## Troubleshooting
 
 | Symptom | What to check |
@@ -57,12 +83,16 @@ Enable **Require “key” before commands** to say “key four” instead of �
 | The meter moves but the key does not appear | Check the language and prefix switch. Say one command, then pause. Try a longer phrase. The message under the meter describes the latest sound, while the match panel retains the last recognized command. |
 | The app reports a match below the threshold | Reduce the threshold slightly and retest. Lowering it cannot recover a word the recognizer never matched. |
 | Unexpected commands trigger | Try a more distinct phrase, enable the prefix or raise the threshold. A high score is not a guarantee of accuracy. |
-| Vosk reports an unknown word | Use a different word or select the **Windows** engine. The latter requires the corresponding Windows desktop speech recognizer for US English or German (Germany). |
+| Vosk reports an unknown word | Train that command with the prefix off, use a different word or select the **Windows** engine. The latter requires the corresponding Windows desktop speech recognizer for US English or German (Germany). |
 | Keys show up in test mode but not in the game | Select the correct game window, start game mode and focus that window. The application may not accept simulated input. |
 
 ## Privacy and updates
 
 VoxPad processes speech locally. It keeps temporary audio buffers in memory and does not save recordings or send speech to a server. Selecting a microphone does not change Windows settings.
+
+When you save training, VoxPad stores numerical voice features and the corresponding phrases locally in files named `Patterns.*.dat` under `%LOCALAPPDATA%\SprachTaste`. Treat them as personal data. To clear all training, close the app and remove just those pattern files.
+
+If you tested VoxPad 1.3, version 1.4 reads your existing samples. Saving another round upgrades the profile to a format that supports multiple rounds. Version 1.3 cannot read the upgraded file. If you plan to switch back, keep a copy of your 1.3 pattern files before saving with 1.4.
 
 To update, close VoxPad and replace the EXE. For compatibility with earlier versions, data stays in `%LOCALAPPDATA%\SprachTaste`. German commands use `Befehle.xml`, English commands use `Commands.en.xml`, and `language.txt` stores the language selection. The Vosk subfolder holds the runtime, extracted models and third-party notices. To reset a language, close VoxPad and rename its XML file.
 
@@ -86,6 +116,7 @@ Push-Location test-output
 ..\Tests.exe --profiles
 ..\Tests.exe --english
 ..\Tests.exe --vosk
+..\Tests.exe --training
 ..\Tests.exe --sprache
 ..\Tests.exe --signal
 Pop-Location

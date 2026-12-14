@@ -92,7 +92,7 @@ namespace VoxPad
             {
                 var app = new Application();
                 var ui = new App(file);
-                Assert(ui.View.Title=="VoxPad 1.2","Fenstertitel VoxPad");
+                Assert(ui.View.Title=="VoxPad 1.4","Fenstertitel VoxPad");
                 Assert(Offline.NormalizeNumbers("{\"conf\":0,955,\"end\":1,25,\"text\":\"4,5\"}")==
                     "{\"conf\":0.955,\"end\":1.25,\"text\":\"4,5\"}","Decimal commas in native speech results");
                 Assert(Offline.NormalizeNumbers("{\"conf\":1.0,\"start\":0.25}")==
@@ -100,6 +100,12 @@ namespace VoxPad
                 Movement();
                 Assert(ui.Config.Commands.Count==12, "Voreinstellungen");
                 Assert(ui.Config.Phrases()["Tee"].Key=="T" && ui.Config.Phrases()["vier"].Key=="4", "T und vier");
+                Assert(ui.Config.Phrases()["Nummer vier"].Key=="4" && ui.Config.Phrases()["nach rechts"].Key=="D","Längere Alternativen");
+                Assert(!ui.Config.Phrases().ContainsKey("Nummer sechs"),"Keine zusätzlichen Tasten");
+                var manual=new Binding("Nummer vier","M");
+                ui.Config.Commands.Add(manual);
+                Assert(ui.Config.Phrases()["Nummer vier"]==manual,"Eigene Befehle haben Vorrang");
+                ui.Config.Commands.Remove(manual);
                 Assert(ui.Config.Check(new Binding("TEE","G"),null)!=null, "Gleichlautende Befehle abweisen");
                 Assert(ui.Config.Check(new Binding("Mikrofon aus","M"),null)!=null, "Stoppbefehl reserviert");
                 Assert(ui.Config.Check(new Binding("Befehl","F8"),null)!=null, "F8 reserviert");
@@ -141,7 +147,7 @@ namespace VoxPad
                 ui.Ui<Slider>("Threshold").Value=72;
                 var loaded = Settings.Read(file);
                 Assert(loaded.Threshold==72 && loaded.Prefix && loaded.Commands.Count==13 && loaded.Phrases()["Taste Inventar"].Key=="I" && loaded.Phrases()["Taste Inventar"].Duration==3000 && loaded.Phrases()["Taste vorwärts"].Duration==-1,"Speichern und erneutes Laden");
-                Assert(!loaded.Phrases().ContainsKey("vier") && loaded.Phrases().ContainsKey("Taste vier"),"Nur mit Vorsatz");
+                Assert(!loaded.Phrases().ContainsKey("vier") && !loaded.Phrases().ContainsKey("Nummer vier") && loaded.Phrases().ContainsKey("Taste vier"),"Nur mit Vorsatz");
                 ((Button)ui.Ui<StackPanel>("Rows").Children[12]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Click(ui,"Remove"); Click(ui,"Remove");
                 Assert(Settings.Read(file).Commands.Count==12,"Entfernen");
@@ -449,6 +455,10 @@ namespace VoxPad
             var inputs=ui.Ui<ComboBox>("Device");
             inputs.ItemsSource=new[]{"USB Microphone"}; inputs.SelectedIndex=0;
             Capture(ui,"English",1064,781);
+            Click(ui,"Train"); Click(ui,"TrainAll");
+            Assert(ui.Ui<TextBlock>("TrainBadge").Text=="12 selected","English training list");
+            Capture(ui,"Training-en",1064,781);
+            Click(ui,"TrainCancel");
             Click(ui,"New");
             ui.Ui<TextBox>("Input").Text="inventory";
             ui.Ui<ComboBox>("KeyList").SelectedItem="Space";
@@ -518,11 +528,282 @@ namespace VoxPad
             }
         }
 
+        static void Pump(int milliseconds)
+        {
+            var frame=new DispatcherFrame();
+            var timer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(milliseconds)};
+            timer.Tick+=delegate {frame.Continue=false;};
+            timer.Start(); Dispatcher.PushFrame(frame); timer.Stop();
+        }
+
+        static void Sample(Action<byte[]> send,byte[] pcm)
+        {
+            for(int p=0;p<pcm.Length;p+=640)
+            {
+                var frame=new byte[640];
+                Buffer.BlockCopy(pcm,p,frame,0,Math.Min(640,pcm.Length-p));
+                send(frame);
+            }
+            for(int i=0;i<30;i++) send(new byte[640]);
+            Pump(25);
+        }
+
+        static void TrainSynthetic(App ui,SpeechSynthesizer synth,Binding[] requested)
+        {
+            Action<byte[]> send=null;
+            using(var mock=new MemoryStream())
+            {
+                ui.BeginTraining((receive,error)=>{send=receive;return mock;});
+                Assert(send!=null,"Synthetic input connected");
+                foreach(var b in requested)
+                {
+                    string phrase=Binding.Spoken(b.Phrase(ui.Config.Prefix));
+                    foreach(int rate in new[]{0,-1,1})
+                    {
+                        synth.Rate=rate;
+                        if(ui.Ui<TextBlock>("TrainWord").Text!=L.Quote(phrase))
+                            throw new Exception("Prompt mismatch, expected "+phrase+" got "+ui.Ui<TextBlock>("TrainWord").Text+" "+ui.Ui<TextBlock>("TrainHint").Text);
+                        Sample(send,Pcm(synth,phrase));
+                        if(b.Word=="vier" && rate==0) Capture(ui,"Training-active",1064,781);
+                    }
+                    synth.Rate=0;
+                }
+                Assert(!mock.CanRead && (string)ui.Ui<Button>("TrainAction").Content=="Speichern","Input closed before saving");
+                Click(ui,"TrainAction");
+            }
+        }
+
+        static void RepeatTraining(App ui,SpeechSynthesizer synth,string path,WordPatterns original)
+        {
+            // Recreate a 1.3 file in the disposable test profile.
+            using(var writer=new BinaryWriter(File.Create(path)))
+            {
+                writer.Write(0x56500101);
+                writer.Write(original.Words.Count);
+                foreach(var word in original.Words)
+                {
+                    writer.Write(word.Key);
+                    foreach(var sample in word.Value)
+                    {
+                        writer.Write(sample.Length);
+                        foreach(var frame in sample) foreach(float value in frame) writer.Write(value);
+                    }
+                }
+            }
+            var oldBytes=File.ReadAllBytes(path);
+            Assert(WordPatterns.Load(path,ui.Config).Count("vier")==3,"Load version 1.3 samples");
+            Click(ui,"Train"); Click(ui,"TrainNone");
+            var four=ui.Ui<StackPanel>("TrainList").Children.OfType<CheckBox>().Single(c=>((Binding)c.Tag).Word=="vier");
+            four.IsChecked=true;four.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Action<byte[]> send=null;
+            MemoryStream input=null;
+            int starts=0;
+            ui.BeginTraining((receive,error)=>{ starts++;send=receive;return input=new MemoryStream(); });
+            Assert(ui.Ui<TextBlock>("TrainKey").Text.Contains("Runde 2"),"Next round number");
+            foreach(int rate in new[]{3,4,5})
+            {
+                synth.Rate=rate;
+                Sample(send,Pcm(synth,"vier"));
+            }
+            Assert(!input.CanRead && oldBytes.SequenceEqual(File.ReadAllBytes(path)),"Completing a round leaves the saved file untouched until Save");
+            Assert(ui.Ui<TextBlock>("TrainBadge").Text=="Mikrofon aus" && !ui.Ui<TextBlock>("TrainDevice").Text.Contains("Mikrofon an"),"Microphone status after each round");
+            Assert(ui.Ui<TextBlock>("TrainKey").Text.Contains("6 "), "Preview total before append");
+            Capture(ui,"Training-append",1064,781);
+            Click(ui,"TrainMore");
+            Assert(starts==2 && input.CanRead && ui.Ui<TextBlock>("TrainKey").Text.Contains("Runde 3"),"Save and repeat restarts the same selection");
+            Assert(WordPatterns.Load(path,ui.Config).Count("vier")==6,"First append preserves legacy data");
+            foreach(int rate in new[]{-3,-4,-5})
+            {
+                synth.Rate=rate;
+                Sample(send,Pcm(synth,"vier"));
+            }
+            Assert(!input.CanRead,"Second round completed");
+            Click(ui,"TrainMore");
+            var nine=File.ReadAllBytes(path);
+            Assert(starts==3 && input.CanRead && WordPatterns.Load(path,ui.Config).Count("vier")==9,"Second append creates nine samples");
+            synth.Rate=0;Sample(send,Pcm(synth,"vier"));Click(ui,"TrainAgain");Click(ui,"TrainCancel");
+            Assert(!input.CanRead && nine.SequenceEqual(File.ReadAllBytes(path)),"Retry and cancel leave all previous rounds unchanged");
+            var updated=WordPatterns.Load(path,ui.Config);
+            foreach(var pair in original.Words)
+            {
+                var samples=updated.Words[pair.Key];
+                Assert(samples.Count==(pair.Key=="vier"?9:3) &&
+                    pair.Value.SelectMany(a=>a).SelectMany(a=>a).SequenceEqual(samples.Take(3).SelectMany(a=>a).SelectMany(a=>a)),
+                    "Preserved original voice features for "+pair.Key);
+            }
+            Click(ui,"Train");
+            Capture(ui,"Training-counts",1064,781);
+            Click(ui,"TrainCancel");
+            foreach(int rate in new[]{0,4,-4})
+            {
+                synth.Rate=rate;
+                float confidence=0;
+                Assert(updated.Resolve("[unk]",false,Pcm(synth,"vier"),ref confidence)=="vier","Match saved pronunciation at rate "+rate);
+            }
+            synth.Rate=0;
+            var incomplete=new WordPatterns();
+            incomplete.Add("vier",WordSound.Extract(Pcm(synth,"vier")));
+            bool blocked=false;
+            try { incomplete.AppendTo(path); } catch(InvalidDataException) { blocked=true; }
+            Assert(blocked && nine.SequenceEqual(File.ReadAllBytes(path)),"Incomplete round cannot overwrite saved training");
+            var complete=new WordPatterns();
+            complete.Words["vier"]=original.Words["vier"];
+            using(var locked=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                blocked=false;
+                try { complete.AppendTo(path); } catch(IOException) { blocked=true; }
+                Assert(blocked && nine.SequenceEqual(File.ReadAllBytes(path)),"Save failure leaves previous patterns unchanged");
+            }
+            string retry=path+".retry";
+            File.Copy(path,retry);
+            complete.AppendTo(retry);
+            Assert(WordPatterns.Load(retry,ui.Config).Count("vier")==12,"Retry appends exactly one round");
+            var damaged=oldBytes.Take(oldBytes.Length-1).ToArray();
+            File.WriteAllBytes(path,damaged);
+            Click(ui,"Train");Click(ui,"TrainAll");
+            Assert(!ui.Ui<Button>("TrainAction").IsEnabled && ui.Ui<TextBlock>("TrainHint").Text.Contains("unverändert"),"Damaged profile protected in picker");
+            Click(ui,"TrainCancel");
+            blocked=false;
+            try { complete.AppendTo(path); } catch(IOException) { blocked=true; } catch(InvalidDataException) { blocked=true; }
+            Assert(blocked && damaged.SequenceEqual(File.ReadAllBytes(path)),"Damaged file is not replaced on save");
+            File.WriteAllBytes(path,nine);
+        }
+
+        static void TrainingTest()
+        {
+            OfflineFiles.Root=Path.Combine(Environment.CurrentDirectory,"Modell-Test");
+            var app=new Application();
+            string dir=Path.Combine(Environment.CurrentDirectory,"profile-"+Guid.NewGuid().ToString("N"));
+            string path=WordPatterns.Filename(dir,false);
+            var settings=Settings.Default();
+            settings.Commands.Add(new Binding("sechs","6"));
+            settings.Commands.Add(new Binding("Karte öffnen","I"));
+            settings.Save(L.Profile(dir));
+            var ui=new App(L.Profile(dir));
+            var devices=ui.Ui<ComboBox>("Device");
+            devices.ItemsSource=new[]{"Synthetic input"};devices.SelectedIndex=0;
+            Click(ui,"Train");
+            var list=ui.Ui<StackPanel>("TrainList");
+            Assert(list.Children.Count==14 && ui.Ui<TextBlock>("TrainBadge").Text=="4 ausgewählt","Training for every binding including phrases");
+            Capture(ui,"Training-de",1064,781);
+            Click(ui,"TrainAll");
+            Assert(list.Children.OfType<CheckBox>().All(c=>c.IsChecked==true),"Select all");
+            Click(ui,"TrainNone");
+            Assert(!ui.Ui<Button>("TrainAction").IsEnabled,"No training without a choice");
+            Click(ui,"TrainCancel");
+            using(var synth=new SpeechSynthesizer())
+            {
+                synth.SelectVoiceByHints(VoiceGender.Female,VoiceAge.Adult,0,De);
+                Click(ui,"Train");
+                var mock=new MemoryStream();
+                Action<byte[]> send=null;
+                ui.BeginTraining((receive,error)=>{send=receive;return mock;});
+                Sample(send,Pcm(synth,"vier"));
+                Click(ui,"TrainAgain");
+                Assert(ui.Ui<TextBlock>("TrainStep").Text.EndsWith("1 / 3"),"Retry a single word");
+                Click(ui,"TrainCancel");
+                Assert(!mock.CanRead && !File.Exists(path),"Cancel stops capture and stores nothing");
+                Click(ui,"Train");Click(ui,"TrainAll");
+                TrainSynthetic(ui,synth,ui.Config.Commands.ToArray());
+                var saved=WordPatterns.Load(path,ui.Config);
+                Assert(saved.Words.Count==14 && saved.Words.ContainsKey("tee") && saved.Words.ContainsKey("karte öffnen"),"Voice pattern round trip");
+                RepeatTraining(ui,synth,path,saved);
+                Click(ui,"Train");Capture(ui,"Training-saved",1064,781);
+                Click(ui,"TrainNone");
+                var first=(CheckBox)list.Children[0];
+                first.IsChecked=true;first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                TrainSynthetic(ui,synth,new[]{ui.Config.Commands[0]});
+                saved=WordPatterns.Load(path,ui.Config);
+                Assert(saved.Words.Count==14 && saved.Count("eins")==6 && saved.Count("vier")==9,"Retraining preserves other commands");
+                foreach(string word in new[]{"vier","fünf","sechs","rechts","karte öffnen","tee"})
+                {
+                    var pcm=Pcm(synth,word);float score=0;
+                    string result=saved.Resolve("[unk]",false,pcm,ref score);
+                    Assert(result==word && score>.6f,"Personal match "+word+" "+result+" "+score);
+                }
+                float confidence=1;
+                var right=Pcm(synth,"rechts");var six=Pcm(synth,"sechs");
+                Assert(saved.Resolve("sechs",true,right,ref confidence)=="rechts" && saved.Resolve("rechts",true,six,ref confidence)=="sechs","Correct ambiguous six and right");
+                foreach(int rate in new[]{-2,2})
+                {
+                    synth.Rate=rate;
+                    foreach(string w in new[]{"vier","fünf","sechs","rechts"})
+                    {
+                        var pcm=Pcm(synth,w);
+                        var candidate=saved.Resolve("[unk]",false,pcm,ref confidence);
+                        Assert(candidate==w,"Unseen speed "+rate+" "+w+" => "+candidate+" "+saved.Score(w,WordSound.Extract(pcm)));
+                    }
+                }
+                synth.Rate=0;
+                Assert(saved.Resolve("stopp",true,right,ref confidence)=="stopp" && saved.Resolve("mikrofon aus",true,six,ref confidence)=="mikrofon aus","Stop commands protected");
+                Assert(saved.Resolve("rechts rechts",false,six,ref confidence)=="rechts rechts","Repeats preserved");
+                Assert(saved.Resolve("karte offen",false,Pcm(synth,"Karte öffnen"),ref confidence)=="karte öffnen","Personal phrase match");
+                foreach(string negative in new[]{"wir","hier","für","tier","bitte","nein","hallo","guten morgen"})
+                {
+                    var pcm=Pcm(synth,negative);
+                    var candidate=saved.Resolve(negative,false,pcm,ref confidence);
+                    Assert(candidate==negative,"No personal trigger "+negative+" => "+candidate+" "+saved.Score("vier",WordSound.Extract(pcm)));
+                }
+                var cfg=ui.Config;
+                using(var check=new Listener(cfg,true,saved))
+                {
+                    var log=new List<string>();
+                    check.Recognized+=h=>log.Add(h.Command.Key);
+                    foreach(string phrase in new[]{"Nummer vier","Nummer fünf","Nummer sechs","nach rechts","vier","fünf","sechs","rechts"})
+                        Feed(check,Pcm(synth,phrase),.5);
+                    Assert(String.Join(",",log)=="4,5,6,D,4,5,6,D","Short and long commands "+String.Join(",",log));
+                }
+                var testProfile=Settings.Default();
+                testProfile.Commands.AddRange(new[]{new Binding("sechs","6"),new Binding("sieben","7"),
+                    new Binding("acht","8"),new Binding("neun","9"),new Binding("null","0")});
+                using(var check=new Listener(testProfile,true))
+                {
+                    var log=new List<string>();
+                    check.Recognized+=h=>log.Add(h.Command.Key);
+                    foreach(var b in testProfile.Commands) Feed(check,Pcm(synth,b.Word),.5);
+                    Assert(log.SequenceEqual(testProfile.Commands.Select(b=>b.Key)),"Extended number profile "+String.Join(",",log));
+                }
+                Click(ui,"Train");
+                first=(CheckBox)list.Children[0];
+                first.IsChecked=true;first.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Click(ui,"TrainErase");Click(ui,"TrainErase");
+                var afterDelete=WordPatterns.Load(path,cfg);
+                Assert(afterDelete.Words.Count==13 && afterDelete.Count("eins")==0 && afterDelete.Count("vier")==9 && cfg.Commands.Count==14,"Remove only selected training history");
+                Click(ui,"TrainCancel");
+                Click(ui,"Prefix");Click(ui,"Train");Click(ui,"TrainNone");
+                var four=(CheckBox)list.Children[3];four.IsChecked=true;four.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                TrainSynthetic(ui,synth,new[]{cfg.Commands[3]});
+                var prefixed=WordPatterns.Load(WordPatterns.Filename(dir,true),cfg);
+                var fourPcm=Pcm(synth,"Taste vier");
+                Assert(prefixed.Words.ContainsKey("taste vier") && prefixed.Resolve("vier",false,fourPcm,ref confidence)=="vier","Training never supplies a missing prefix");
+                Click(ui,"Prefix");
+                Assert(WordPatterns.Load(path,cfg).Words.Count==13,"Separate profile for prefix");
+                foreach(bool loseFocus in new[]{false,true})
+                {
+                    var target=new TestTarget { ChangeWindow=loseFocus };
+                    var l=new Listener(cfg,true,saved);
+                    ui.BeginListening(l,delegate{},target);
+                    Feed(l,Pcm(synth,"rechts rechts"),1);
+                    Pump(380);
+                    Assert(String.Join(",",target.Log)=="+D,-D" && ui.Ui<TextBlock>("Held").Text=="–","Double right releases D "+String.Join(",",target.Log));
+                    Assert(ui.Ui<TextBlock>("ResultLabel").Text==(loseFocus?"TREFFER 1":"TREFFER 2"),"Focus protects pending repeat");
+                    if(!loseFocus)
+                    {
+                        Feed(l,Pcm(synth,"vier vier"),1);Pump(400);
+                        Assert(String.Join(",",target.Log)=="+D,-D,+4,-4,+4,-4","Two separate taps "+String.Join(",",target.Log));
+                    }
+                    Click(ui,"Start");
+                }
+            }
+            app.Shutdown();
+        }
+
         [STAThread] static int Main(string[] args)
         {
             try
             {
-                if (args.Contains("--profiles")) ProfileTest();
+                if (args.Contains("--training")) TrainingTest();
+                else if (args.Contains("--profiles")) ProfileTest();
                 else if (args.Contains("--english")) EnglishAudio();
                 else if (args.Contains("--signal")) Pipeline();
                 else if (args.Contains("--vosk")) VoskTest();

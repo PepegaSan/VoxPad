@@ -16,6 +16,8 @@
 /*.png
 /*.xml
 /language.txt
+Patterns.*.dat
+Patterns.*.dat.new
 *.tmp
 *.partial
 *.user

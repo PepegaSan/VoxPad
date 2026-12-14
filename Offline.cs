@@ -107,13 +107,10 @@ namespace VoxPad
         IntPtr recognizer;
         readonly JavaScriptSerializer json=new JavaScriptSerializer();
         readonly HashSet<string> allowed;
-        readonly Action begin;
+        readonly SpeechSegments segments;
+        internal WordPatterns Patterns;
+        internal bool PersonalMatch {get; private set;}
         readonly Action<string,float> result;
-        readonly List<byte> audio=new List<byte>(160000);
-        readonly Queue<byte[]> lead=new Queue<byte[]>();
-        bool speaking,tooLong;
-        int quiet,frames,loud;
-        double floor=10,top;
         internal readonly List<string> Missing=new List<string>();
         internal Offline(IEnumerable<string> phrases,Action onBegin,Action<string,float> onEnd)
         {
@@ -144,26 +141,92 @@ namespace VoxPad
                 "mir mich dir dich weiter weiß nicht mit ist sind war habe hat haben so hier auf " +
                 "in zu am an bei für von aus kann kannst komm kommt wenn man nur immer wieder " +
                 "wird werden doch mehr richtig falsch alles klar ach oh hey äh hm genau " +
-                "null sechs sieben acht neun zehn sprechen sage sagen spiel test").Split(' ');
+                "null sechs sieben acht neun zehn sprechen sage sagen spiel test " +
+                "fehler tier keks fuchs vogel drücken kiste reihe sessel tag stark viel nichts " +
+                "text echt recht wächst bier tür grüße").Split(' ');
             if(L.English) ordinary=("yes no hi hello okay please thanks you thank good morning evening night " +
                 "i we they are can need help not right now is it me he she my and so well all a the at " +
                 "this that there go how who what where when why really was have will today on in now " +
                 "zero six seven eight nine ten something hey oh off about just would like say play game test").Split(' ');
-            var grammar=allowed.Concat(ordinary.Where(w=>vosk_model_find_word(model,Utf(w))>=0)).Concat(new[]{"[unk]"}).Distinct().ToArray();
+            var repeated=allowed.Where(w=>w==L.T("rechts","right") || w==L.T("links","left")).Select(w=>w+" "+w);
+            var grammar=allowed.Concat(repeated).Concat(ordinary.Where(w=>vosk_model_find_word(model,Utf(w))>=0)).Concat(new[]{"[unk]"}).Distinct().ToArray();
             recognizer=vosk_recognizer_new_grm(model,16000,Utf(json.Serialize(grammar)));
             if(recognizer==IntPtr.Zero) throw new InvalidOperationException(L.T("Vosk konnte die Befehle nicht laden.","Vosk could not load the command list."));
             vosk_recognizer_set_words(recognizer,1);
-            begin=onBegin;result=onEnd;
+            result=onEnd;
+            segments=new SpeechSegments(onBegin,pcm=>{ if(pcm==null) result("",0); else Decode(pcm); });
         }
 
-        // Kurze Sprachabschnitte einschließlich 240 ms Vorlauf puffern. Ein ganzer
-        // Abschnitt ergibt höchstens einen Befehl, nie eine Folge von Teiltreffern.
+        internal void Push(byte[] block,double rms) { segments.Push(block,rms); }
+
+        void Decode(byte[] pcm)
+        {
+            // Leise Einzelwörter anheben, ohne Windows oder das Eingabegerät zu verändern.
+            int peak=1;
+            for(int i=0;i+1<pcm.Length;i+=2)
+                peak=Math.Max(peak,Math.Abs((int)BitConverter.ToInt16(pcm,i)));
+            double gain=Math.Min(40.0,17000.0/peak);
+            byte[] original=pcm;
+            if(gain>1.0)
+            {
+                if(Patterns!=null) pcm=(byte[])original.Clone();
+                for(int i=0;i+1<pcm.Length;i+=2)
+                {
+                    int s=(int)Math.Round(BitConverter.ToInt16(pcm,i)*gain);
+                    pcm[i]=(byte)s; pcm[i+1]=(byte)(s>>8);
+                }
+            }
+            if(vosk_recognizer_accept_waveform(recognizer,pcm,pcm.Length)<0)
+                throw new InvalidDataException(L.T("Die Spracherkennung konnte den Ton nicht lesen.","The speech engine could not read the audio."));
+            var raw=ReadUtf(vosk_recognizer_final_result(recognizer));
+            var d=json.Deserialize<Dictionary<string,object>>(NormalizeNumbers(raw));
+            string text=d.ContainsKey("text") ? (string)d["text"] : "";
+            float confidence=1.0f;
+            object words;
+            if(!d.TryGetValue("result",out words)) confidence=0;
+            else foreach(Dictionary<string,object> word in (System.Collections.IEnumerable)words)
+                confidence=Math.Min(confidence,Convert.ToSingle(word["conf"]));
+            PersonalMatch=false;
+            if(Patterns!=null)
+            {
+                string candidate=text;
+                float originalScore=confidence;
+                text=Patterns.Resolve(text,allowed.Contains(text),original,ref confidence);
+                PersonalMatch=text.Length!=0 && (text!=candidate || confidence>originalScore);
+            }
+            result(text,confidence);
+        }
+        // Native recognizers can inherit a decimal comma after a Windows engine
+        // switch. Limit normalization to numeric properties, never the transcript.
+        internal static string NormalizeNumbers(string raw)
+        {
+            return Regex.Replace(raw,@"(""(?:conf|start|end)""\s*:\s*-?[0-9]+),(?=[0-9])","$1.");
+        }
+        public void Dispose()
+        {
+            if(recognizer!=IntPtr.Zero) vosk_recognizer_free(recognizer);
+            recognizer=IntPtr.Zero;segments.Clear();
+        }
+    }
+
+    internal sealed class SpeechSegments
+    {
+        readonly List<byte> audio=new List<byte>(160000);
+        readonly Queue<byte[]> lead=new Queue<byte[]>();
+        readonly Action begin;
+        readonly Action<byte[]> finish;
+        bool speaking,tooLong;
+        int quiet,frames,loud;
+        double floor=10,top;
+        internal SpeechSegments(Action start,Action<byte[]> end) { begin=start;finish=end; }
+        internal void Clear() { audio.Clear(); lead.Clear(); }
+        // Keep 400 ms of input before the onset to retain quiet fricatives.
         internal void Push(byte[] block,double rms)
         {
             if(!speaking)
             {
                 lead.Enqueue(block);
-                if(lead.Count>12) lead.Dequeue();
+                if(lead.Count>20) lead.Dequeue();
                 if(rms<Math.Max(24,floor*2.7))
                 {
                     floor=Math.Max(4,Math.Min(120,floor*.956+rms*.044)); return;
@@ -183,52 +246,10 @@ namespace VoxPad
             speaking=false;
             try
             {
-                if(tooLong || loud<3) result("",0);
-                else Decode(audio.ToArray());
+                finish(tooLong || loud<3 ? null : audio.ToArray());
             }
             finally { audio.Clear(); }
         }
 
-        void Decode(byte[] pcm)
-        {
-            // Leise Einzelwörter anheben, ohne Windows oder das Eingabegerät zu verändern.
-            int peak=1;
-            for(int i=0;i+1<pcm.Length;i+=2)
-                peak=Math.Max(peak,Math.Abs((int)BitConverter.ToInt16(pcm,i)));
-            double gain=Math.Min(40.0,17000.0/peak);
-            if(gain>1.0)
-                for(int i=0;i+1<pcm.Length;i+=2)
-                {
-                    int s=(int)Math.Round(BitConverter.ToInt16(pcm,i)*gain);
-                    pcm[i]=(byte)s; pcm[i+1]=(byte)(s>>8);
-                }
-            if(vosk_recognizer_accept_waveform(recognizer,pcm,pcm.Length)<0)
-                throw new InvalidDataException(L.T("Die Spracherkennung konnte den Ton nicht lesen.","The speech engine could not read the audio."));
-            var raw=ReadUtf(vosk_recognizer_final_result(recognizer));
-            var d=json.Deserialize<Dictionary<string,object>>(NormalizeNumbers(raw));
-            string text=d.ContainsKey("text") ? (string)d["text"] : "";
-            double confidence=1.0;
-            object words;
-            if(!d.TryGetValue("result",out words)) confidence=0;
-            else foreach(Dictionary<string,object> word in (System.Collections.IEnumerable)words)
-                confidence=Math.Min(confidence,Convert.ToDouble(word["conf"]));
-            if(!allowed.Contains(text))
-            {
-                var parts=text.Split(' ');
-                if(parts.Length>1 && allowed.Contains(parts[0]) && parts.All(t=>t==parts[0])) text=parts[0];
-            }
-            result(text,(float)confidence);
-        }
-        // Native recognizers can inherit a decimal comma after a Windows engine
-        // switch. Limit normalization to numeric properties, never the transcript.
-        internal static string NormalizeNumbers(string raw)
-        {
-            return Regex.Replace(raw,@"(""(?:conf|start|end)""\s*:\s*-?[0-9]+),(?=[0-9])","$1.");
-        }
-        public void Dispose()
-        {
-            if(recognizer!=IntPtr.Zero) vosk_recognizer_free(recognizer);
-            recognizer=IntPtr.Zero;audio.Clear();lead.Clear();
-        }
     }
 }

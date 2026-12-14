@@ -35,7 +35,7 @@ try {
     foreach ($assembly in 'System.Xaml','System.Xml.Linq','System.IO.Compression','System.Web.Extensions') {
         $opts += "/reference:$net\$assembly.dll"
     }
-    $files = @('App.cs','Language.cs','Core.cs','Windows.cs','Audio.cs','Offline.cs')
+    $files = @('App.cs','Language.cs','Core.cs','Windows.cs','Audio.cs','Offline.cs','WordPatterns.cs','Training.cs')
     & "$net\csc.exe" @opts /target:winexe /out:VoxPad.exe @files
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     if ($Tests) {
