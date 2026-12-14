@@ -1,0 +1,25 @@
+# Local build outputs and dependency cache
+/Pakete/
+*.exe
+*.pdb
+*.dll
+*.zip
+*.whl
+/.vs/
+/bin/
+/obj/
+
+# Runtime data, generated test files and local preferences
+/profile-*/
+/Modell-Test/
+/test-output/
+/*.png
+/*.xml
+/language.txt
+*.tmp
+*.partial
+*.user
+*.lnk
+.DS_Store
+Thumbs.db
+

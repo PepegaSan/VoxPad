@@ -1,0 +1,658 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Path = System.IO.Path;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Versioning;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+
+[assembly: AssemblyTitle("VoxPad")]
+[assembly: AssemblyDescription("Offline voice commands for the keyboard")]
+[assembly: AssemblyProduct("VoxPad")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
+
+namespace VoxPad
+{
+    internal sealed class App
+    {
+        internal readonly Window View;
+        string file;
+        internal Settings Config;
+        readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(20) };
+        readonly HeldKeys keys = new HeldKeys();
+        readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        long nextLevel;
+        readonly Dictionary<Binding,Button> rows = new Dictionary<Binding,Button>();
+        readonly List<Border> bars = new List<Border>();
+        readonly Brush green = ColorOf("#65E5BD"), soft = ColorOf("#A7B3C5"), warn = ColorOf("#FFBC95");
+        readonly Brush inactive = ColorOf("#2D394A"), highlight = ColorOf("#1C3435"), dark = ColorOf("#0B2723");
+        readonly Brush selected = ColorOf("#2A3546"), pale = ColorOf("#F2F6FB");
+        DateTime flashEnd;
+        IntPtr handle;
+        Listener listener;
+        bool game, canSend, registered, alternate, deleting, loadFailed;
+        Target target;
+        Binding editing;
+        int level;
+        int shown = -1;
+        int hits;
+        bool refreshing;
+        long lastSound, lastAdvice;
+        HwndSource source;
+
+        // Datenordner und Mutex bleiben zur alten Version kompatibel.
+        [STAThread]
+        static void Main()
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SprachTaste");
+            L.Load(dir);
+            bool first;
+            using (var single = new Mutex(false, @"Local\SprachTaste_CC3B9914_2026", out first))
+            {
+                if (!first)
+                {
+                    MessageBox.Show(L.T("VoxPad läuft bereits. Wechsle mit Alt + Tab zum geöffneten Fenster.","VoxPad is already running. Use Alt + Tab to switch to it."), "VoxPad");
+                    return;
+                }
+                try
+                {
+                    var app = new Application();
+                    var ui = new App(L.Profile(dir));
+                    app.DispatcherUnhandledException += delegate { ui.keys.ReleaseAll(); };
+                    app.SessionEnding += delegate { ui.Stop(); };
+                    try { app.Run(ui.View); }
+                    finally { ui.Stop(); }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(L.T("VoxPad konnte nicht fortfahren.\n\n","VoxPad could not continue.\n\n")+ex.GetBaseException().Message, "VoxPad", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
+        }
+
+        static Brush ColorOf(string hex)
+        {
+            var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex);
+            b.Freeze();
+            return b;
+        }
+
+        internal T Ui<T>(string name) where T: class { return (T)View.FindName(name); }
+        Button Btn(string name) { return Ui<Button>(name); }
+        TextBlock Text(string name) { return Ui<TextBlock>(name); }
+        void Show(string name, bool on) { Ui<UIElement>(name).Visibility = on ? Visibility.Visible : Visibility.Collapsed; }
+        void Click(string name, Action action) { Btn(name).Click += delegate { action(); }; }
+        bool Running { get { return listener != null; } }
+        ComboBox WindowList { get { return Ui<ComboBox>("Windows"); } }
+        ComboBox Devices { get { return Ui<ComboBox>("Device"); } }
+        ComboBox Backend { get { return Ui<ComboBox>("EngineKind"); } }
+        ComboBox KeyList { get { return Ui<ComboBox>("KeyList"); } }
+        ComboBox ActionList { get { return Ui<ComboBox>("ActionList"); } }
+        TextBox Input { get { return Ui<TextBox>("Input"); } }
+
+        internal App(string path)
+        {
+            file = path;
+            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"))
+                View = (Window)XamlReader.Load(stream);
+            View.Resources.MergedDictionaries.Add(L.Resources());
+            var languages=Ui<ComboBox>("Locale");
+            languages.ItemsSource=new[]{"Deutsch","English"};
+            languages.SelectedIndex=L.English ? 1 : 0;
+            languages.SelectionChanged+=delegate
+            {
+                if(!Running && !refreshing && languages.SelectedIndex>=0) ChangeLanguage(languages.SelectedIndex==1);
+            };
+            View.Width = Math.Min(View.Width, SystemParameters.WorkArea.Width);
+            View.Height = Math.Min(View.Height, SystemParameters.WorkArea.Height);
+            Ui<Grid>("Viewport").SizeChanged += delegate(object sender, SizeChangedEventArgs e) { Fit(e.NewSize); };
+            try { Config = Settings.Read(file); }
+            catch { Config = Settings.Default(); loadFailed = true; }
+            View.SourceInitialized += delegate
+            {
+                handle = new WindowInteropHelper(View).Handle;
+                source = HwndSource.FromHwnd(handle);
+                source.AddHook(Hotkey);
+                int one = 1;
+                Native.DwmSetWindowAttribute(handle,20,ref one,4);
+            };
+            View.Loaded += delegate
+            {
+                if (loadFailed) MessageBox.Show(View, L.T("Die gespeicherten Befehle sind nicht lesbar. Die Standardbelegung ist für diese Sitzung aktiv. Die bestehende Datei bleibt erhalten.\n\n","Could not read your commands. Default commands are in use for this session. The original file is unchanged.\n\n")+file, "VoxPad");
+            };
+            View.Closing += delegate { Stop(); };
+            View.Activated += delegate { if (Running && game) LostTarget(); };
+            View.Closed += delegate { if (source != null && !source.IsDisposed) source.RemoveHook(Hotkey); };
+            View.PreviewKeyDown += OnKey;
+            timer.Tick += Tick;
+            Backend.ItemsSource=new[] {"Vosk","Windows"};
+            Backend.SelectedIndex=Config.WindowsEngine ? 1 : 0;
+            Backend.SelectionChanged+=delegate
+            {
+                if(Running || refreshing) return;
+                Config.WindowsEngine=Backend.SelectedIndex==1;
+                Persist(); ResetPreview();
+            };
+            Devices.SelectionChanged+=delegate
+            {
+                if(refreshing || Running || Devices.SelectedItem==null) return;
+                Config.Device=Devices.SelectedItem.ToString();
+                Persist(); ResetPreview();
+            };
+            RefreshDevices();
+            Click("RefreshDevices",RefreshDevices);
+            for (int i=0; i<36; i++)
+            {
+                var bar = new Border { CornerRadius=new CornerRadius(2), Background=inactive, Margin=new Thickness(1,0,1,0) };
+                bars.Add(bar);
+                Ui<UniformGrid>("Meter").Children.Add(bar);
+            }
+            KeyList.ItemsSource = Keyboard.Keys.Keys.Select(L.Key).ToList();
+            ActionList.ItemsSource = Binding.Actions.Values.ToList();
+            ActionList.SelectionChanged += delegate
+            {
+                Text("ActionHint").Text = ActionList.SelectedIndex==0 ? L.T("Drückt die Taste einmal kurz.","Press and release the key once.") :
+                    ActionList.SelectedIndex==1 ? L.T("Wiederhole den Befehl, um diese Taste loszulassen. „Stopp“ gibt alle Tasten frei.","Repeat the command to release this key. Say “stop” to release all keys.") :
+                    L.T("Die Taste wird nach der gewählten Zeit oder bei „Stopp“ losgelassen.","The key releases when the timer expires or when you say “stop”.");
+            };
+            var threshold = Ui<Slider>("Threshold");
+            threshold.Value = Config.Threshold;
+            Text("ThresholdLabel").Text = Config.Threshold + " %";
+            threshold.ValueChanged += delegate
+            {
+                if(refreshing) return;
+                Config.Threshold = (int)Math.Round(threshold.Value);
+                Text("ThresholdLabel").Text = Config.Threshold + " %";
+                if (!threshold.IsMouseCaptureWithin) Persist();
+            };
+            threshold.LostMouseCapture += delegate { Persist(); };
+            Click("Test", delegate { SetMode(false); });
+            Click("Game", delegate { SetMode(true); });
+            Click("Prefix", delegate
+            {
+                if (Running) return;
+                Config.Prefix = !Config.Prefix;
+                Persist(); RefreshRows(); ResetPreview();
+            });
+            Click("Reload", RefreshTargets);
+            WindowList.SelectionChanged += delegate
+            {
+                Show("SelectLabel", WindowList.SelectedIndex < 0);
+                if (!Running) ResetPreview();
+            };
+            Click("Start", delegate { if (Running) Stop(); else Start(); });
+            Click("New", delegate { Edit(null); });
+            Click("Cancel", CloseDialog);
+            Click("Save", Save);
+            Click("Remove", Remove);
+            Click("Help", delegate { Dialog(true); });
+            Click("GotIt", CloseDialog);
+            RefreshRows();
+            SetMode(false);
+        }
+
+        internal void Fit(Size size)
+        {
+            double scale = Math.Min(1, Math.Min(size.Width / 1034.0, size.Height / 765.0));
+            if (scale > 0) Ui<Grid>("Surface").LayoutTransform = new ScaleTransform(scale,scale);
+        }
+
+        void ChangeLanguage(bool english)
+        {
+            if(Running || L.English==english) return;
+            string dir=Path.GetDirectoryName(file);
+            refreshing=true;
+            try
+            {
+                try { L.Set(dir,english); }
+                catch(Exception ex)
+                {
+                    Ui<ComboBox>("Locale").SelectedIndex=L.English ? 1 : 0;
+                    MessageBox.Show(View,ex.Message,"VoxPad");
+                    return;
+                }
+                View.Resources.MergedDictionaries[0]=L.Resources();
+                string selectedDevice=Config.Device;
+                file=L.Profile(dir);
+                loadFailed=false;
+                try { Config=Settings.Read(file); }
+                catch { Config=Settings.Default();loadFailed=true; }
+                if(String.IsNullOrEmpty(Config.Device)) Config.Device=selectedDevice;
+                Backend.SelectedIndex=Config.WindowsEngine ? 1 : 0;
+                KeyList.ItemsSource=Keyboard.Keys.Keys.Select(L.Key).ToList();
+                ActionList.ItemsSource=Binding.Actions.Values.ToList();
+                Ui<Slider>("Threshold").Value=Config.Threshold;
+                Text("ThresholdLabel").Text=Config.Threshold+" %";
+                Text("Held").Text="–";
+                RefreshRows();
+                SetMode(false);
+                SetControls(false);
+                RefreshDevices();
+                if(loadFailed) MessageBox.Show(View,L.T("Die Belegung ist nicht lesbar. Die Datei bleibt erhalten.",
+                    "Could not read the command list. The original file is unchanged."),"VoxPad");
+            }
+            finally { refreshing=false; }
+        }
+
+        void RefreshDevices()
+        {
+            if(Running) return;
+            refreshing=true;
+            var mics=Microphone.List();
+            Devices.ItemsSource=mics;
+            var pick=mics.FirstOrDefault(m=>m.Name==Config.Device);
+            if(Config.Device.Length==0)
+                pick=mics.FirstOrDefault(m=>m.Name.IndexOf("NVIDIA Broadcast",StringComparison.OrdinalIgnoreCase)>=0) ?? mics.FirstOrDefault();
+            Devices.SelectedItem=pick;
+            if(pick!=null) Config.Device=pick.Name;
+            refreshing=false;
+            Text("Signal").Text=pick==null ? L.T("Wähle ein verfügbares Mikrofon.","Select an available microphone.") : L.T("Mikrofon bereit","Microphone ready");
+            Text("Signal").Foreground=pick==null ? warn : soft;
+        }
+
+        void Persist()
+        {
+            if (loadFailed) return;
+            try { Config.Save(file); }
+            catch (Exception ex)
+            {
+                loadFailed = true;
+                Stop();
+                MessageBox.Show(View, L.T("Die Änderungen gelten nur für diese Sitzung. Speichern war nicht möglich.\n\n","Could not save your changes. They will only apply to this session.\n\n") + ex.Message, "VoxPad");
+            }
+        }
+
+        void SetMode(bool useGame)
+        {
+            if (Running) return;
+            game = useGame;
+            Btn("Game").Background = game ? selected : Brushes.Transparent;
+            Btn("Game").Foreground = game ? pale : soft;
+            Btn("Test").Background = !game ? selected : Brushes.Transparent;
+            Btn("Test").Foreground = !game ? pale : soft;
+            Show("TestHint", !game); Show("TargetBox",game);
+            if (game) RefreshTargets();
+            ResetPreview();
+        }
+
+        void RefreshTargets()
+        {
+            if (Running) return;
+            Target old = WindowList.SelectedItem as Target;
+            var windows = Target.List();
+            WindowList.ItemsSource = windows;
+            if (old != null)
+                WindowList.SelectedItem = windows.FirstOrDefault(t => t.Handle == old.Handle && t.ProcessId == old.ProcessId);
+            Show("SelectLabel", WindowList.SelectedIndex < 0);
+            ResetPreview();
+            if (windows.Count == 0) Status(L.T("Öffne dein Spiel und aktualisiere die Fensterliste.","Open your game and refresh the window list."),warn);
+        }
+
+        void ResetPreview()
+        {
+            var example = Config.Commands.FirstOrDefault(b => b.Word == L.T("vier","four")) ?? Config.Commands[0];
+            Preview(example, null);
+            Status(game ? (WindowList.SelectedIndex < 0 ? L.T("Wähle zuerst ein Spielfenster.","Select a game window first.") : L.T("Die Taste geht nur ans aktive Spielfenster.","Only the active game window receives keys."))
+                        : L.T("Starte das Mikrofon und sag „","Start the microphone and say “") + example.Phrase(Config.Prefix) + L.T("“.","”."), soft);
+        }
+
+        void Preview(Binding b, float? confidence)
+        {
+            Text("LastWord").Text = L.Quote(b.Phrase(Config.Prefix));
+            Text("LastWord").ToolTip = b.Phrase(Config.Prefix);
+            Text("LastWord").FontSize = b.Phrase(Config.Prefix).Length > 11 ? 18 : 24;
+            Text("LastKey").Text = L.Key(b.Key);
+            Text("ResultLabel").Text = confidence.HasValue ? L.T("ZULETZT ERKANNT","LAST MATCH") : L.T("VORSCHAU","PREVIEW");
+            Text("Confidence").Text = confidence.HasValue ? Math.Round(confidence.Value*100)+" %" : "";
+            Text("Confidence").Foreground = confidence.HasValue && Math.Round(confidence.Value*100)<Config.Threshold ? warn : soft;
+        }
+
+        void Status(string message, Brush tone) { Text("Result").Text = message; Text("Result").Foreground = tone; }
+
+        void RefreshRows()
+        {
+            var list = Ui<StackPanel>("Rows");
+            list.Children.Clear(); rows.Clear();
+            Text("Count").Text = Config.Commands.Count.ToString();
+            Ui<Border>("Track").Background = Config.Prefix ? green : ColorOf("#455165");
+            Ui<Ellipse>("Knob").HorizontalAlignment = Config.Prefix ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            Ui<Ellipse>("Knob").Fill = Config.Prefix ? dark : Brushes.White;
+            foreach (var b in Config.Commands)
+            {
+                var row = new Button { Height=44, Padding=new Thickness(0), Background=Brushes.Transparent,
+                    HorizontalContentAlignment=HorizontalAlignment.Stretch, VerticalContentAlignment=VerticalAlignment.Stretch,
+                    FontWeight=FontWeights.Normal, ToolTip=L.T("Bearbeiten · ","Edit · ")+b.Phrase(Config.Prefix) };
+                var grid = new Grid { Margin=new Thickness(13,0,9,0) };
+                grid.ColumnDefinitions.Add(new ColumnDefinition());
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(112) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(120) });
+                var word = new TextBlock { Text=b.Phrase(Config.Prefix), FontSize=16, TextTrimming=TextTrimming.CharacterEllipsis,
+                    VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(0,0,44,0) };
+                grid.Children.Add(word);
+                var arrow = Glyph("\uE72A", 14, 19, ColorOf("#6F829B"));
+                grid.Children.Add(arrow);
+                var cap = new Border { Style=(Style)View.FindResource("Cap"), Child=new TextBlock {
+                    Text=L.Key(b.Key), FontWeight=FontWeights.SemiBold, FontSize=14, HorizontalAlignment=HorizontalAlignment.Center,
+                    Foreground=pale, VerticalAlignment=VerticalAlignment.Center } };
+                Grid.SetColumn(cap,1); grid.Children.Add(cap);
+                var action = new TextBlock { Text=b.ActionName, Foreground=b.Duration==0 ? soft : green, VerticalAlignment=VerticalAlignment.Center, FontSize=14 };
+                Grid.SetColumn(action,2); grid.Children.Add(action);
+                var edit = Glyph("\uE70F",15,5,soft);
+                Grid.SetColumn(edit,2); grid.Children.Add(edit);
+                row.Content = new Border { BorderBrush=ColorOf("#252E3D"), BorderThickness=new Thickness(0,0,0,1), Child=grid };
+                row.Click += delegate { Edit(b); };
+                rows.Add(b,row);
+                list.Children.Add(row);
+            }
+            Btn("New").IsEnabled = !Running && Config.Commands.Count < Settings.MaxCount;
+        }
+        static TextBlock Glyph(string glyph, int size, int right, Brush tone)
+        {
+            return new TextBlock { FontFamily=new FontFamily("Segoe MDL2 Assets"), Text=glyph, FontSize=size, Foreground=tone,
+                Margin=new Thickness(0,0,right,0), VerticalAlignment=VerticalAlignment.Center, HorizontalAlignment=HorizontalAlignment.Right };
+        }
+
+        void Dialog(bool help)
+        {
+            Ui<Grid>("Page").IsEnabled = false;
+            Show("Overlay",true); Show("HelpPanel",help); Show("EditPanel",!help);
+            if (help) Btn("GotIt").Focus();
+        }
+        void CloseDialog() { Show("Overlay",false); Ui<Grid>("Page").IsEnabled = true; editing = null; Btn("Start").Focus(); }
+        void Edit(Binding b)
+        {
+            if (Running) return;
+            editing = b; deleting = false;
+            Text("EditTitle").Text = b == null ? L.T("Neuer Befehl","New command") : L.T("Befehl bearbeiten","Edit command");
+            Text("EditHint").Text = Config.Prefix ? L.T("„Taste“ wird beim Sprechen vorangestellt.","Start each spoken command with “key”.") : L.T("Schreib Zahlen als Wort, z. B. „vier“.","Spell out numbers, such as “four”.");
+            Text("Error").Text = "";
+            Btn("Remove").Content = L.T("Löschen","Delete");
+            Show("Remove", b != null && Config.Commands.Count > 1);
+            Input.Text = b == null ? "" : b.Word;
+            KeyList.SelectedItem = b == null ? "1" : L.Key(b.Key);
+            ActionList.SelectedItem = Binding.Actions[b == null ? 0 : b.Duration];
+            Dialog(false);
+            Input.Focus(); Input.SelectAll();
+        }
+        void Save()
+        {
+            var duration = Binding.Actions.First(x=>x.Value==(string)ActionList.SelectedItem).Key;
+            var cmd = new Binding(Binding.Clean(Input.Text), L.KeyId(KeyList.SelectedItem as string ?? ""), duration);
+            string error = Config.Check(cmd, editing);
+            if (error != null) { Text("Error").Text = error; return; }
+            if (editing == null) Config.Commands.Add(cmd);
+            else Config.Commands[Config.Commands.IndexOf(editing)] = cmd;
+            Persist(); CloseDialog(); RefreshRows(); ResetPreview();
+            rows[cmd].BringIntoView();
+        }
+        void Remove()
+        {
+            if (editing == null || Config.Commands.Count <= 1) return;
+            if (!deleting) { deleting = true; Btn("Remove").Content = L.T("Ja, löschen","Yes, delete"); Text("Error").Text = L.T("Diesen Sprachbefehl wirklich löschen?","Delete this voice command?"); return; }
+            Config.Commands.Remove(editing);
+            Persist(); CloseDialog(); RefreshRows(); ResetPreview();
+        }
+        void OnKey(object obj, KeyEventArgs e)
+        {
+            if (e.Key==Key.F8 && Running) { e.Handled = true; Stop(); return; }
+            if (!Ui<Grid>("Overlay").IsVisible || KeyList.IsDropDownOpen || ActionList.IsDropDownOpen) return;
+            if (e.Key==Key.Escape) { e.Handled = true; CloseDialog(); }
+            else if (e.Key==Key.Enter && Input.IsKeyboardFocusWithin) { e.Handled = true; Save(); }
+        }
+        IntPtr Hotkey(IntPtr hwnd, int msg, IntPtr id, IntPtr more, ref bool handled)
+        {
+            if (msg==0x312 && id.ToInt32()==Keyboard.HotkeyId && Running)
+            {
+                handled = true;
+                Stop();
+            }
+            return IntPtr.Zero;
+        }
+
+        void SetControls(bool on)
+        {
+            foreach (var name in new[] {"Game","Test","Prefix","Reload","Windows","Help","Device","EngineKind","RefreshDevices","Locale"})
+                Ui<UIElement>(name).IsEnabled = !on;
+            Btn("New").IsEnabled = !on && Config.Commands.Count < Settings.MaxCount;
+            foreach (var row in rows.Values)
+            {
+                row.Focusable = !on; row.IsHitTestVisible = !on;
+                row.Background = Brushes.Transparent;
+            }
+            Btn("Start").Background = on ? ColorOf("#FFD0C3") : green;
+            Text("StartIcon").Text = on ? "\uE71A" : "\uE720";
+            Text("StartText").Text = on ? L.T("Mikrofon stoppen","Stop microphone") : L.T("Mikrofon starten","Start microphone");
+            Text("StopHint").Text = on && !registered ? L.T("F8 belegt · Stopp mit „Mikrofon aus“","F8 in use · Say “microphone off”") : L.T("Stopp mit ","Stop with ") + (on && alternate ? L.T("Strg + F8","Ctrl + F8") : "F8") + L.T(" oder „Mikrofon aus“"," or “microphone off”");
+            Text("StopHint").Foreground = on && !registered ? warn : soft;
+            State();
+        }
+
+        void State()
+        {
+            bool idle = Running && game && (target == null || !target.IsActive);
+            var brush = !Running ? soft : idle ? warn : green;
+            var state = !Running ? L.T("Mikrofon aus","Microphone off") : idle ? L.T("Warte auf Spielfenster","Waiting for game") : game ? L.T("Spielmodus aktiv","Game mode active") : L.T("Testmodus aktiv","Test mode active");
+            if (Text("State").Text == state) return;
+            Text("State").Text = state;
+            Text("State").Foreground = brush;
+            Ui<Ellipse>("StateLed").Fill = brush;
+        }
+
+        void Start()
+        {
+            if (Running) return;
+            if (!keys.ReleaseAll()) { Status(L.T("Tastenfreigabe fehlgeschlagen. Prüfe die Tastatur.","Key release failed. Check your keyboard."),warn); return; }
+            var microphone=Devices.SelectedItem as Microphone;
+            if(microphone==null) { RefreshDevices(); Status(L.T("Wähle oben den gewünschten Eingang.","Select an input at the top."),warn); return; }
+            var chosen = game ? WindowList.SelectedItem as Target : null;
+            if (game && (chosen == null || !chosen.Exists))
+            {
+                RefreshTargets(); Status(L.T("Bitte wähle ein geöffnetes Spielfenster.","Choose an open game window."),warn); return;
+            }
+            try
+            {
+                var current = new Listener(Config,!Config.WindowsEngine);
+                if(!String.IsNullOrEmpty(current.Missing))
+                {
+                    string words=current.Missing;
+                    current.Dispose();
+                    MessageBox.Show(View,L.T("Diese Wörter fehlen im deutschen Vosk-Modell. Wähle oben „Windows“ oder ändere die Wörter.\n\n","The English model does not know these words. Select Windows or change the commands.\n\n")+words,"VoxPad");
+                    return;
+                }
+                registered = Native.RegisterHotKey(handle, Keyboard.HotkeyId, 0x4000, 0x77);
+                alternate = !registered;
+                if (alternate) registered = Native.RegisterHotKey(handle, Keyboard.HotkeyId, 0x4002, 0x77);
+                BeginListening(current,delegate {current.Start(microphone);},chosen);
+            }
+            catch (Exception ex)
+            {
+                Stop();
+                Status(L.T("Start fehlgeschlagen. Prüfe Eingang und Erkennung.","Could not start. Check the input and engine."),warn);
+                MessageBox.Show(View, L.T("Die Erkennung konnte nicht starten. Prüfe das ausgewählte Mikrofon oder wechsle die Erkennung.\n\n","Could not start speech recognition. Check your microphone or try another engine.\n\n")+ex.GetBaseException().Message, "VoxPad", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        internal void BeginListening(Listener current, Action startAudio, Target chosen=null)
+        {
+            target=chosen;
+            game=chosen!=null;
+            listener = current;
+            canSend = false;
+            hits=0;
+            lastSound=clock.ElapsedMilliseconds;
+            lastAdvice=0;
+            current.Level += v => Post(current, delegate { level = Math.Max(level, v); if(v>6) lastSound=clock.ElapsedMilliseconds; });
+            current.Began += delegate { Post(current, delegate { canSend = game && target != null && target.IsActive; }); };
+            current.Rejected += candidate => Post(current, delegate
+            {
+                canSend = false;
+                lastAdvice=clock.ElapsedMilliseconds+1700;
+                bool isolated=!String.IsNullOrEmpty(candidate) && candidate.Length<=15 && !candidate.Contains(" ") && candidate!="[unk]";
+                Text("Signal").Text=Config.Prefix ? L.T("Sag zuerst „Taste“, dann den Befehl.","Say “key” before the command.") :
+                    (isolated && !game ? L.T("„","“")+candidate+L.T("“ gehört · kein Befehl","” heard · no matching command") : L.T("Ton gehört · kein passender Befehl","Speech detected · no matching command"));
+                Text("Signal").Foreground=warn;
+            });
+            current.Recognized += h => Post(current, delegate { ProcessWord(h); });
+            current.Ended += error => Post(current, delegate
+            {
+                Stop();
+                Status(L.T("Erkennung beendet. Bitte prüfe dein Mikrofon.","Speech recognition stopped. Check your microphone."),warn);
+                if (error != null) MessageBox.Show(View, error.GetBaseException().Message, "VoxPad");
+            });
+            startAudio();
+            ResetPreview();
+            string example=Text("LastWord").ToolTip.ToString();
+            Text("LastWord").Text=L.T("Bereit","Ready");Text("LastWord").ToolTip=null;Text("LastKey").Text="–";
+            Text("ResultLabel").Text=L.T("NOCH KEIN TREFFER","NO MATCH YET");
+            Text("Signal").Text=L.T("Warte auf Sprache …","Listening …");
+            Text("Signal").Foreground=soft;
+            Status(game ? L.T("Wechsle ins gewählte Spiel, um Tasten zu senden.","Switch to your game to send keys.") : L.T("Sag „","Say “")+example+L.T("“ und mach kurz Pause.","” and pause briefly."), green);
+            SetControls(true); timer.Start();
+        }
+
+        void Post(Listener session, Action action)
+        {
+            if (View.Dispatcher.HasShutdownStarted) return;
+            View.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
+            {
+                if (listener == session) action();
+            }));
+        }
+        internal void ProcessWord(Heard word)
+        {
+            bool ok = canSend && target != null && target.IsActive;
+            canSend = false;
+            var outcome = Decision.Evaluate(word, Config.Threshold, game, ok, k => keys.Apply(word.Command,clock.ElapsedMilliseconds,target.SendDown));
+            if (outcome == Outcome.Stop) { Stop(); return; }
+            lastAdvice=0;
+            if (outcome == Outcome.Release)
+            {
+                if (!keys.ReleaseAll()) { Stop(); return; }
+                Preview(new Binding(Settings.ReleaseWord,"–"),word.Confidence);
+                Text("LastWord").Text = L.Quote(Settings.ReleaseWord);
+                Text("LastWord").ToolTip = Settings.ReleaseWord;
+                Status(L.T("Alle Tasten frei · Mikrofon bleibt an","All keys released · still listening"),green);
+                flashEnd = DateTime.MinValue;
+                RefreshHeld();
+                return;
+            }
+            if (outcome == Outcome.Preview)
+                outcome = keys.Apply(word.Command,clock.ElapsedMilliseconds,HeldKeys.Simulate);
+            Preview(word.Command,word.Confidence);
+            bool hit = outcome == Outcome.Preview || outcome == Outcome.Delivered;
+            if(hit || outcome==Outcome.Released) hits++;
+            if(!game) Text("ResultLabel").Text=outcome==Outcome.Weak ? L.T("UNTER SCHWELLE","BELOW THRESHOLD") : L.T("TREFFER ","MATCH ")+hits;
+            flashEnd = hit && word.Command.Duration==0 ? DateTime.UtcNow.AddMilliseconds(550) : DateTime.MinValue;
+            RefreshHeld(flashEnd == DateTime.MinValue ? null : word.Command);
+            string hold = word.Command.Duration==-1 ? L.T("Gehalten bis „Stopp“ oder Wiederholung","Held until “stop” or a repeat command") : L.T("Halten für ","Hold for ") + word.Command.ActionName;
+            switch (outcome)
+            {
+                case Outcome.Weak: Status(L.T("Erkannt mit ","Matched at ")+Math.Round(word.Confidence*100)+L.T(" % · benötigt "," % · required ")+Config.Threshold+" %",warn); break;
+                case Outcome.Preview: Status(word.Command.Duration==0 ? L.T("Im Test erkannt · keine Eingabe","Test match · no keys sent") : "Test · "+hold,green); break;
+                case Outcome.Inactive: Status(L.T("Spielfenster nicht aktiv · keine Eingabe","Game window inactive · no keys sent"),warn); break;
+                case Outcome.Blocked: Status(L.T("Taste schon gedrückt oder Strg, Alt oder Win aktiv.","Key already held or Ctrl, Alt or Win active."),warn); break;
+                case Outcome.Delivered: Status(word.Command.Duration==0 ? L.T("Tastendruck an Windows gesendet.","Key press sent to Windows.") : hold,green); break;
+                case Outcome.Released: Status(L.Key(word.Command.Key) + L.T(" losgelassen"," released"),green); break;
+                default: Stop(); Status(L.T("Windows hat die Eingabe blockiert. Mikrofon aus.","Windows blocked input. Microphone off."),warn); break;
+            }
+        }
+
+        void RefreshHeld(Binding flash=null)
+        {
+            var held = keys.Held.ToList();
+            var label = held.Count==0 ? "–" : String.Join(" + ",held.Select(b=>L.Key(b.Key)));
+            Text("Held").Text=label;
+            Text("Held").ToolTip=label;
+            foreach (var row in rows)
+                row.Value.Background = row.Key==flash || held.Contains(row.Key) ? highlight : Brushes.Transparent;
+        }
+
+        void LostTarget()
+        {
+            canSend=false;
+            if (!keys.Any) return;
+            if (!keys.ReleaseAll()) { Stop(); return; }
+            RefreshHeld();
+            Status(L.T("Fenster gewechselt · Tasten losgelassen","Window changed · keys released"),soft);
+        }
+
+        void Meter(int amount)
+        {
+            if (amount == shown) return;
+            shown = amount;
+            for (int i=0; i<bars.Count; i++) bars[i].Background = i < amount ? green : inactive;
+        }
+        void Tick(object sender, EventArgs e)
+        {
+            if (!Running)
+            {
+                if (keys.ReleaseAll()) { timer.Stop(); RefreshHeld(); }
+                return;
+            }
+            if (!registered && Keyboard.StopPressed) { Stop(); return; }
+            if (game)
+            {
+                if (!target.Exists) { Stop(); RefreshTargets(); Status(L.T("Spielfenster geschlossen. Mikrofon aus.","Game window closed. Microphone off."),soft); return; }
+                if (!target.IsActive) LostTarget();
+                if (!Running) return;
+                State();
+            }
+            long now = clock.ElapsedMilliseconds;
+            bool expired;
+            if (keys.Any)
+            {
+                if (!keys.Tick(now,out expired)) { Stop(); return; }
+                if (expired) { RefreshHeld(); Status(L.T("Zeit abgelaufen · Taste losgelassen","Timer ended · key released"),soft); }
+            }
+            if (now >= nextLevel)
+            {
+                if(now>lastAdvice)
+                {
+                    bool quiet=now-lastSound>4800;
+                    Text("Signal").Text=quiet ? L.T("Kein Pegel · Eingang prüfen oder sprechen","No signal · check input or speak") :
+                        (now-lastSound<420 ? L.T("Mikrofonsignal erkannt","Microphone signal detected") : L.T("Warte auf Sprache …","Listening …"));
+                    Text("Signal").Foreground=quiet ? warn : (now-lastSound<420 ? green : soft);
+                }
+                Meter((int)Math.Round(Math.Sqrt(level / 100.0) * bars.Count));
+                level = (int)(level * .62);
+                nextLevel = now + 60;
+            }
+            if (flashEnd != DateTime.MinValue && DateTime.UtcNow >= flashEnd)
+            {
+                RefreshHeld();
+                flashEnd = DateTime.MinValue;
+            }
+        }
+        void Stop()
+        {
+            var old = listener;
+            listener = null; canSend = false;
+            bool released = keys.ReleaseAll();
+            if (released) timer.Stop();
+            else timer.Start();
+            if (registered) Native.UnregisterHotKey(handle, Keyboard.HotkeyId);
+            registered = false;
+            if (old != null)
+            {
+                SetControls(false);
+                RefreshHeld();
+                level=0; Meter(0);
+                Text("Signal").Text=L.T("Mikrofon aus","Microphone off"); Text("Signal").Foreground=soft;
+                if (released) Status(L.T("Mikrofon aus · alle Tasten frei","Microphone off · all keys released"),soft);
+                else Status(L.T("Windows blockiert das Loslassen. Drücke die betroffene Taste kurz selbst.","Windows blocked a key release. Tap the affected key manually."),warn);
+                try { old.Dispose(); } catch (Exception) { Status(L.T("Erkennung wurde unterbrochen.","Speech recognition was interrupted."),warn); }
+            }
+        }
+    }
+}

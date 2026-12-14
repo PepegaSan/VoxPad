@@ -1,0 +1,246 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Speech.Recognition;
+using System.Speech.AudioFormat;
+using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
+
+namespace VoxPad
+{
+    internal sealed class Binding
+    {
+        public string Word { get; set; }
+        public string Key { get; set; }
+        // 0 = kurz drücken, -1 = halten, positive Werte = Dauer in Millisekunden.
+        public int Duration { get; set; }
+        static readonly Dictionary<int,string> DeActions = new Dictionary<int,string> {
+            {0,"Tippen"}, {-1,"Halten"}, {500,"0,5 Sekunden"}, {1000,"1 Sekunde"},
+            {2000,"2 Sekunden"}, {3000,"3 Sekunden"}, {5000,"5 Sekunden"},
+            {10000,"10 Sekunden"}, {15000,"15 Sekunden"}, {30000,"30 Sekunden"}
+        };
+        static readonly Dictionary<int,string> EnActions = new Dictionary<int,string> {
+            {0,"Tap"}, {-1,"Hold"}, {500,"0.5 seconds"}, {1000,"1 second"},
+            {2000,"2 seconds"}, {3000,"3 seconds"}, {5000,"5 seconds"},
+            {10000,"10 seconds"}, {15000,"15 seconds"}, {30000,"30 seconds"}
+        };
+        internal static Dictionary<int,string> Actions { get { return L.English ? EnActions : DeActions; } }
+        public Binding(string word, string key, int duration=0) { Word = word; Key = key; Duration=duration; }
+        public string ActionName { get { return Duration>0 ? (Duration / 1000.0).ToString("0.#",L.SpeechCulture) + " s" : Actions[Duration]; } }
+        public string Phrase(bool prefix) { return (prefix ? L.T("Taste ","key ") : "") + Word; }
+        public static string Clean(string text) { return Regex.Replace((text ?? "").Trim(), @"\s+", " "); }
+        // In einer deutschen Grammatik ist „Tee“ die eindeutige Schreibweise des Lautes T.
+        public static string Spoken(string text)
+        {
+            return Regex.Replace(Clean(text), @"\b[tT]\b", L.T("Tee","tea"));
+        }
+    }
+
+    internal sealed class Settings
+    {
+        internal static string StopWord { get { return L.T("Mikrofon aus","microphone off"); } }
+        internal static string ReleaseWord { get { return L.T("Stopp","stop"); } }
+        internal const int MaxCount = 100;
+        internal List<Binding> Commands = new List<Binding>();
+        internal bool Prefix;
+        internal string Device = "";
+        internal bool WindowsEngine;
+        internal int Threshold = 60;
+        internal static Settings Default()
+        {
+            var s = new Settings();
+            s.Commands.AddRange(new[] {
+                new Binding(L.T("eins","one"),"1"), new Binding(L.T("zwei","two"),"2"),
+                new Binding(L.T("drei","three"),"3"), new Binding(L.T("vier","four"),"4"),
+                new Binding(L.T("fünf","five"),"5"), new Binding("T","T"),
+                new Binding(L.T("vorwärts","forward"),"W",-1), new Binding(L.T("links","left"),"A",-1),
+                new Binding(L.T("zurück","back"),"S",-1), new Binding(L.T("rechts","right"),"D",-1),
+                new Binding(L.T("Karte","map"),"M"), new Binding(L.T("Springen","jump"),"Leertaste")
+            });
+            return s;
+        }
+
+        internal string Check(Binding item, Binding original)
+        {
+            if (original == null && Commands.Count >= MaxCount) return L.T("Die Liste enthält schon 100 Befehle.","The list already contains 100 commands.");
+            if (item.Word.Length < 1 || item.Word.Length > 40 ||
+                !Regex.IsMatch(item.Word, @"^\p{L}+(?:[ -]\p{L}+)*$"))
+                return L.T("Nutze Buchstaben und Leerzeichen, z. B. „vier“ oder „Karte öffnen“.","Use words like “four” or “open map” without numbers.");
+            if (!Keyboard.Keys.ContainsKey(item.Key) || !Binding.Actions.ContainsKey(item.Duration)) return L.T("Wähle eine Taste und eine Aktion aus.","Choose a key and an action.");
+            var sound = Binding.Spoken(item.Word);
+            if (new[] { StopWord, ReleaseWord, "Stop" }.Contains(sound, StringComparer.OrdinalIgnoreCase))
+                return L.T("„Mikrofon aus“ und „Stopp“ sind reserviert.","“Microphone off” and “stop” are reserved.");
+            if (Commands.Any(b => b != original && String.Equals(Binding.Spoken(b.Word), sound, StringComparison.OrdinalIgnoreCase)))
+                return L.T("Dieser Sprachbefehl ist bereits vergeben.","This command is already assigned.");
+            return null;
+        }
+
+        internal Dictionary<string,Binding> Phrases()
+        {
+            var result = new Dictionary<string,Binding>(StringComparer.OrdinalIgnoreCase);
+            foreach (var b in Commands) result.Add(Binding.Spoken(b.Phrase(Prefix)), b);
+            return result;
+        }
+
+        internal static Settings Read(string path)
+        {
+            if (!File.Exists(path)) return Default();
+            var cfg = new Settings();
+            var limits = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 64000 };
+            using (var rd = XmlReader.Create(path, limits))
+            {
+                var root = XElement.Load(rd);
+                if (root.Name != "SprachTaste") throw new InvalidDataException();
+                cfg.Prefix = (bool)root.Attribute("Vorsatz");
+                cfg.Device = (string)root.Attribute("Mikrofon") ?? "";
+                cfg.WindowsEngine = (bool?)root.Attribute("WindowsErkennung") ?? false;
+                cfg.Threshold = (int)root.Attribute("Schwelle");
+                if (cfg.Threshold < 5 || cfg.Threshold > 95) throw new InvalidDataException();
+                foreach (var entry in root.Elements("Befehl"))
+                {
+                    var item = new Binding(Binding.Clean((string)entry.Attribute("Wort")), (string)entry.Attribute("Taste") ?? "", (int?)entry.Attribute("DauerMs") ?? 0);
+                    if (cfg.Check(item, null) != null) throw new InvalidDataException();
+                    cfg.Commands.Add(item);
+                }
+            }
+            if (cfg.Commands.Count == 0) throw new InvalidDataException();
+            return cfg;
+        }
+
+        internal void Save(string path)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var root = new XElement("SprachTaste", new XAttribute("Vorsatz", Prefix), new XAttribute("Schwelle", Threshold),
+                new XAttribute("Mikrofon", Device), new XAttribute("WindowsErkennung",WindowsEngine),
+                Commands.Select(b => new XElement("Befehl", new XAttribute("Wort", b.Word), new XAttribute("Taste", b.Key), new XAttribute("DauerMs",b.Duration))));
+            string temp = path + ".tmp";
+            root.Save(temp);
+            if (File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+        }
+    }
+
+    internal sealed class Heard
+    {
+        internal Binding Command;
+        internal string Phrase;
+        internal float Confidence;
+        internal bool Stop, Release;
+    }
+
+    // Ein eigener Erkenner pro laufender Sitzung. Keine Diktatgrammatik.
+    internal sealed class Listener : IDisposable
+    {
+        internal readonly SpeechRecognitionEngine Engine;
+        readonly Dictionary<string,Binding> phrases;
+        internal event Action<Heard> Recognized;
+        internal event Action Began;
+        internal event Action<string> Rejected;
+        internal event Action<int> Level;
+        internal event Action<Exception> Ended;
+        readonly Offline offline;
+        AudioInput input;
+        PcmStream stream;
+        internal string Missing {get {return offline==null ? "" : String.Join(", ",offline.Missing);}}
+
+        internal Listener(Settings cfg,bool useVosk=false)
+        {
+            var lang = L.SpeechCulture;
+            phrases = cfg.Phrases();
+            var grammar=phrases.Keys.Concat(new[] { Settings.StopWord, Settings.ReleaseWord }).ToArray();
+            if(useVosk)
+            {
+                offline=new Offline(grammar,delegate {if(Began!=null) Began();},Handle);
+                return;
+            }
+            var info = SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault(r => r.Culture.Name == lang.Name);
+            if (info == null) throw new InvalidOperationException(L.T("Die deutsche Windows-Spracherkennung fehlt. Installiere in den Windows-Sprachoptionen für Deutsch (Deutschland) die Spracherkennung.","The US English Windows recognizer is missing. Install speech recognition for English (United States) in Windows language settings, or choose Vosk."));
+            Engine = new SpeechRecognitionEngine(info);
+            try
+            {
+                var gb = new GrammarBuilder { Culture = lang };
+                gb.Append(new Choices(grammar));
+                Engine.LoadGrammar(new Grammar(gb));
+                try { Engine.UpdateRecognizerSetting("CFGConfidenceRejectionThreshold",1); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+                Engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(240);
+                Engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(340);
+                Engine.BabbleTimeout = TimeSpan.FromSeconds(4);
+                Engine.InitialSilenceTimeout = TimeSpan.Zero;
+                Engine.SpeechDetected += delegate { if (Began != null) Began(); };
+                Engine.SpeechRecognitionRejected += delegate { if (Rejected != null) Rejected(""); };
+                Engine.SpeechRecognized += delegate(object o, SpeechRecognizedEventArgs e)
+                {
+                    Handle(e.Result.Text,e.Result.Confidence);
+                };
+                Engine.RecognizeCompleted += delegate(object o, RecognizeCompletedEventArgs e) { if (Ended != null) Ended(e.Error); };
+            }
+            catch { Engine.Dispose(); throw; }
+        }
+        void Handle(string text,float score)
+        {
+            Binding cmd;
+            bool stop = String.Equals(text, Settings.StopWord, StringComparison.OrdinalIgnoreCase);
+            bool release = String.Equals(text, Settings.ReleaseWord, StringComparison.OrdinalIgnoreCase);
+            if (phrases.TryGetValue(text,out cmd) || stop || release)
+            {
+                if (Recognized!=null) Recognized(new Heard { Command=cmd, Stop=stop, Release=release, Phrase=text, Confidence=score });
+            }
+            else if (Rejected!=null) Rejected(text);
+        }
+        internal void Prepare()
+        {
+            if(offline!=null) return;
+            stream=new PcmStream();
+            Engine.SetInputToAudioStream(stream,new SpeechAudioFormatInfo(16000,AudioBitsPerSample.Sixteen,AudioChannel.Mono));
+            Engine.RecognizeAsync(RecognizeMode.Multiple);
+        }
+        internal void Start(Microphone mic)
+        {
+            Prepare();
+            input=new AudioInput(mic,Feed,delegate(Exception e){if(Ended!=null) Ended(e);});
+        }
+        internal void Feed(byte[] chunk)
+        {
+            double power=0;
+            for(int i=0;i+1<chunk.Length;i+=2)
+            {
+                double v=BitConverter.ToInt16(chunk,i);
+                power+=v*v;
+            }
+            double rms=Math.Sqrt(power/Math.Max(1,chunk.Length/2));
+            int value=(int)Math.Max(0,Math.Min(100,(20*Math.Log10(Math.Max(1,rms)/32768.0)+70)*100/70));
+            if(Level!=null) Level(value);
+            if(offline!=null) offline.Push(chunk,rms);
+            else stream.Push(chunk);
+        }
+        public void Dispose()
+        {
+            if(input!=null) input.Dispose();
+            if(offline!=null) offline.Dispose();
+            if(stream!=null) stream.Dispose();
+            if(Engine!=null)
+            {
+                try { Engine.RecognizeAsyncCancel(); } catch (InvalidOperationException) {}
+                Engine.Dispose();
+            }
+        }
+    }
+
+    internal enum Outcome { Stop, Release, Released, Weak, Preview, Inactive, Blocked, Delivered, Failed }
+    internal static class Decision
+    {
+        internal static Outcome Evaluate(Heard word, int threshold, bool game, bool focused, Func<string,Outcome> send)
+        {
+            if (word.Stop) return Outcome.Stop;
+            if (word.Release) return Outcome.Release;
+            if (word.Command == null || Math.Round(word.Confidence*100) < threshold) return Outcome.Weak;
+            if (!game) return Outcome.Preview;
+            if (!focused) return Outcome.Inactive;
+            return send(word.Command.Key);
+        }
+    }
+}

@@ -1,0 +1,45 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <sys:String x:Key="Ui.Help">Help</sys:String>
+    <sys:String x:Key="Ui.MicOff">Microphone off</sys:String>
+    <sys:String x:Key="Ui.ChooseMic">Choose an input for VoxPad only.</sys:String>
+    <sys:String x:Key="Ui.RefreshMics">Refresh microphone list</sys:String>
+    <sys:String x:Key="Ui.Engine">Select a local speech engine</sys:String>
+    <sys:String x:Key="Ui.TestMode">Test mode</sys:String>
+    <sys:String x:Key="Ui.GameMode">Game mode</sys:String>
+    <sys:String x:Key="Ui.TestHint">Keys are displayed only.</sys:String>
+    <sys:String x:Key="Ui.WindowTip">Only this window can receive key presses.</sys:String>
+    <sys:String x:Key="Ui.ChooseWindow">Select game window</sys:String>
+    <sys:String x:Key="Ui.RefreshWindows">Refresh window list</sys:String>
+    <sys:String x:Key="Ui.StartMic">Start microphone</sys:String>
+    <sys:String x:Key="Ui.StopTip">Stop with F8 or “microphone off”</sys:String>
+    <sys:String x:Key="Ui.Preview">PREVIEW</sys:String>
+    <sys:String x:Key="Ui.Example">“four”</sys:String>
+    <sys:String x:Key="Ui.Meter">Input level of the selected microphone</sys:String>
+    <sys:String x:Key="Ui.Ready">Microphone ready</sys:String>
+    <sys:String x:Key="Ui.Held">Held keys</sys:String>
+    <sys:String x:Key="Ui.ReleaseHint">Say “stop” to release all keys.</sys:String>
+    <sys:String x:Key="Ui.Threshold">Recognition threshold</sys:String>
+    <sys:String x:Key="Ui.Confidence">Higher values require a more confident match.</sys:String>
+    <sys:String x:Key="Ui.Increase">Raise this if you get false matches.</sys:String>
+    <sys:String x:Key="Ui.Lenient">More lenient</sys:String>
+    <sys:String x:Key="Ui.Strict">Stricter</sys:String>
+    <sys:String x:Key="Ui.PrefixTip">Say “key four”. “Stop” and “microphone off” stay the same.</sys:String>
+    <sys:String x:Key="Ui.Prefix">Require “key” before commands</sys:String>
+    <sys:String x:Key="Ui.New">New command</sys:String>
+    <sys:String x:Key="Ui.Commands">Voice commands</sys:String>
+    <sys:String x:Key="Ui.CommandHead">VOICE COMMAND</sys:String>
+    <sys:String x:Key="Ui.KeyHead">KEY</sys:String>
+    <sys:String x:Key="Ui.ActionHead">ACTION</sys:String>
+    <sys:String x:Key="Ui.EditInfo">Choose a distinct word or phrase. You can assign more than one command to the same key.</sys:String>
+    <sys:String x:Key="Ui.Command">Voice command</sys:String>
+    <sys:String x:Key="Ui.Number">Spell out numbers, such as “four”.</sys:String>
+    <sys:String x:Key="Ui.Key">Key</sys:String>
+    <sys:String x:Key="Ui.Action">Action</sys:String>
+    <sys:String x:Key="Ui.Delete">Delete</sys:String>
+    <sys:String x:Key="Ui.Save">Save</sys:String>
+    <sys:String x:Key="Ui.Cancel">Cancel</sys:String>
+    <sys:String x:Key="Ui.HowTo">How to play with voice commands</sys:String>
+    <sys:String x:Key="Ui.Dismiss">Got it</sys:String>
+    <sys:String x:Key="Ui.Language">Interface and voice command language</sys:String>
+    <TextBlock x:Key="Ui.HelpBody" TextWrapping="Wrap" Margin="0,0,12,0" Foreground="#C3CEDF" LineHeight="21"><Bold Foreground="#65E5BD">1   Try test mode</Bold><LineBreak/>Choose an input and a speech engine at the top. Vosk is the default for short commands. Start the microphone and say “four” or “T” as in “tea”. Pause briefly between commands. The panel on the left shows the matched key and the engine’s confidence score. Each accepted command increments the counter. The message under the level meter describes the most recent sound. Your last match stays visible.<LineBreak/><LineBreak/>If the meter stays flat while you speak, check the selected input. You can try your physical microphone directly. For words missing from Vosk, switch to Windows speech recognition. Both engines run locally.<LineBreak/><LineBreak/><Bold Foreground="#65E5BD">2   Move and stop</Bold><LineBreak/>“Forward” holds W. Say “right” to hold W and D together. Repeat “right” to release D. Say “back” to switch from W to S. Left and right also replace each other.<LineBreak/><LineBreak/>“Stop” releases all held keys and keeps the microphone on. F8 or “microphone off” releases all keys and stops listening. If F8 is in use, check the note under the microphone button.<LineBreak/><LineBreak/><Bold Foreground="#65E5BD">3   Edit commands</Bold><LineBreak/>Stop the microphone and click a row. Choose Tap for a brief press, Hold until you repeat the command or say “stop”, or select a fixed duration. Test mode only previews the actions.<LineBreak/><LineBreak/>For fewer false matches, try longer phrases, raise the threshold or require “key” before commands. “Stop” and “microphone off” always work without a prefix. Change languages while the microphone is off. Each language keeps its own commands and settings.<LineBreak/><LineBreak/><Bold Foreground="#65E5BD">4   Play</Bold><LineBreak/>Select a window in game mode, start the microphone and switch to your game. When you switch away, VoxPad releases its keys. In-game chat still belongs to the same window. Stop the microphone before typing.<LineBreak/><LineBreak/>Ctrl, Alt and the Windows key block new presses. Some games restrict or ignore simulated input. Check your game’s rules.<LineBreak/><LineBreak/>VoxPad saves no recordings. Settings and models are stored in %LOCALAPPDATA%\SprachTaste. Includes Vosk 0.3.45 and the German and US English 0.15 models by Alpha Cephei. See THIRD_PARTY_NOTICES.md for details.</TextBlock>
+</ResourceDictionary>

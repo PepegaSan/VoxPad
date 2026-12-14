@@ -1,0 +1,45 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:sys="clr-namespace:System;assembly=mscorlib">
+    <sys:String x:Key="Ui.Help">Hilfe</sys:String>
+    <sys:String x:Key="Ui.MicOff">Mikrofon aus</sys:String>
+    <sys:String x:Key="Ui.ChooseMic">Mikrofoneingang wählen. Die Auswahl gilt nur für VoxPad.</sys:String>
+    <sys:String x:Key="Ui.RefreshMics">Mikrofonliste aktualisieren</sys:String>
+    <sys:String x:Key="Ui.Engine">Lokale Spracherkennung wählen</sys:String>
+    <sys:String x:Key="Ui.TestMode">Testmodus</sys:String>
+    <sys:String x:Key="Ui.GameMode">Spielmodus</sys:String>
+    <sys:String x:Key="Ui.TestHint">Tasten werden nur angezeigt.</sys:String>
+    <sys:String x:Key="Ui.WindowTip">Nur dieses Fenster darf Tastendrücke erhalten.</sys:String>
+    <sys:String x:Key="Ui.ChooseWindow">Spielfenster wählen</sys:String>
+    <sys:String x:Key="Ui.RefreshWindows">Fensterliste aktualisieren</sys:String>
+    <sys:String x:Key="Ui.StartMic">Mikrofon starten</sys:String>
+    <sys:String x:Key="Ui.StopTip">Stopp mit F8 oder „Mikrofon aus“</sys:String>
+    <sys:String x:Key="Ui.Preview">VORSCHAU</sys:String>
+    <sys:String x:Key="Ui.Example">„vier“</sys:String>
+    <sys:String x:Key="Ui.Meter">Pegel des ausgewählten Mikrofons</sys:String>
+    <sys:String x:Key="Ui.Ready">Mikrofon bereit</sys:String>
+    <sys:String x:Key="Ui.Held">Gehalten</sys:String>
+    <sys:String x:Key="Ui.ReleaseHint">„Stopp“ lässt alle Tasten los.</sys:String>
+    <sys:String x:Key="Ui.Threshold">Erkennungsschwelle</sys:String>
+    <sys:String x:Key="Ui.Confidence">Je höher der Wert, desto sicherer muss die Erkennung sein.</sys:String>
+    <sys:String x:Key="Ui.Increase">Höher einstellen, wenn zu viele falsche Tasten erkannt werden.</sys:String>
+    <sys:String x:Key="Ui.Lenient">Toleranter</sys:String>
+    <sys:String x:Key="Ui.Strict">Strenger</sys:String>
+    <sys:String x:Key="Ui.PrefixTip">Beispiel „Taste vier“. „Stopp“ und „Mikrofon aus“ bleiben unverändert.</sys:String>
+    <sys:String x:Key="Ui.Prefix">Nur mit „Taste“ davor</sys:String>
+    <sys:String x:Key="Ui.New">Neuer Befehl</sys:String>
+    <sys:String x:Key="Ui.Commands">Sprachbefehle</sys:String>
+    <sys:String x:Key="Ui.CommandHead">SPRACHBEFEHL</sys:String>
+    <sys:String x:Key="Ui.KeyHead">TASTE</sys:String>
+    <sys:String x:Key="Ui.ActionHead">AKTION</sys:String>
+    <sys:String x:Key="Ui.EditInfo">Wähle ein gut unterscheidbares Wort. Für dieselbe Taste kannst du mehrere Befehle anlegen.</sys:String>
+    <sys:String x:Key="Ui.Command">Sprachbefehl</sys:String>
+    <sys:String x:Key="Ui.Number">Schreib Zahlen als Wort, z. B. „vier“.</sys:String>
+    <sys:String x:Key="Ui.Key">Taste</sys:String>
+    <sys:String x:Key="Ui.Action">Aktion</sys:String>
+    <sys:String x:Key="Ui.Delete">Löschen</sys:String>
+    <sys:String x:Key="Ui.Save">Speichern</sys:String>
+    <sys:String x:Key="Ui.Cancel">Abbrechen</sys:String>
+    <sys:String x:Key="Ui.HowTo">So spielst du mit Sprachbefehlen</sys:String>
+    <sys:String x:Key="Ui.Dismiss">Verstanden</sys:String>
+    <sys:String x:Key="Ui.Language">Sprache der Oberfläche und Sprachbefehle</sys:String>
+    <TextBlock x:Key="Ui.HelpBody" TextWrapping="Wrap" Margin="0,0,12,0" Foreground="#C3CEDF" LineHeight="21"><Bold Foreground="#65E5BD">1   Im Testmodus ausprobieren</Bold><LineBreak/>Wähle oben den Mikrofoneingang und die Erkennung. Für kurze Befehle ist Vosk voreingestellt. Starte das Mikrofon und sag „vier“ oder „T“ wie „Tee“. Mach nach jedem Befehl eine kurze Pause. Links siehst du die erkannte Taste und den Schätzwert des Erkenners. „Treffer“ zählt akzeptierte Befehle. Der Hinweis unter dem Pegel bezieht sich auf den letzten Ton. Dein letzter Treffer bleibt stehen.<LineBreak/><LineBreak/>Bei „Kein Pegel“ prüfe den Eingang. Wähle bei Bedarf das direkte Mikrofon zum Vergleich. Wenn Wörter im Vosk-Modell fehlen, wechsle zur Windows-Erkennung. Beide Varianten verarbeiten die Sprache lokal.<LineBreak/><LineBreak/><Bold Foreground="#65E5BD">2   Gehen und anhalten</Bold><LineBreak/>„Vorwärts“ hält W gedrückt. Sag dazu „rechts“ für W + D. Ein zweites „rechts“ lässt nur D los. „Zurück“ ersetzt W durch S. Links und rechts schließen sich ebenfalls aus.<LineBreak/><LineBreak/>Sag „Stopp“, um alle Tasten loszulassen. Das Mikrofon bleibt an. F8 oder „Mikrofon aus“ beendet die Erkennung und gibt alle Tasten frei. Falls F8 belegt ist, beachte den Hinweis unter der Starttaste.<LineBreak/><LineBreak/><Bold Foreground="#65E5BD">3   Befehle ändern</Bold><LineBreak/>Stoppe das Mikrofon und klicke auf eine Zeile. Wähle „Tippen“ für einen kurzen Druck, „Halten“ bis zum nächsten gleichen Befehl oder „Stopp“, oder wähle eine feste Dauer. Im Testmodus wird das Halten nur angezeigt.<LineBreak/><LineBreak/>Bei Verwechslungen helfen längere Wörter, eine höhere Schwelle oder „Taste“ vor dem Befehl. „Stopp“ und „Mikrofon aus“ funktionieren immer ohne Vorsatz. Bei ausgeschaltetem Mikrofon kannst du die Sprache wechseln. Beide Sprachen haben eigene Befehle und Einstellungen.<LineBreak/><LineBreak/><Bold Foreground="#65E5BD">4   Im Spiel benutzen</Bold><LineBreak/>Wähle im Spielmodus das Spielfenster, starte das Mikrofon und wechsle ins Spiel. Beim Wechsel in ein anderes Fenster lässt die App ihre Tasten los. Der Chat innerhalb des Spiels bleibt Teil des Spielfensters. Stoppe vor dem Tippen das Mikrofon.<LineBreak/><LineBreak/>Mit gedrückter Strg-, Alt- oder Windows-Taste startet kein Tastendruck. Manche Spiele ignorieren simulierte Eingaben oder schränken sie ein. Beachte die Spielregeln.<LineBreak/><LineBreak/>VoxPad speichert keine Aufnahmen. Einstellungen und das deutsche Sprachmodell liegen unter %LOCALAPPDATA%\SprachTaste. Vosk 0.3.45 mit deutschen und englischen Modellen 0.15 von Alpha Cephei. Hinweise findest du in THIRD_PARTY_NOTICES.md.</TextBlock>
+</ResourceDictionary>
