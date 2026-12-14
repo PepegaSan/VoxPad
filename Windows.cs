@@ -12,6 +12,7 @@ namespace VoxPad
         internal IntPtr Handle;
         internal uint ProcessId;
         internal string Title;
+        internal string Program;
         public override string ToString() { return Title; }
         internal virtual bool Exists
         {
@@ -40,8 +41,8 @@ namespace VoxPad
                 if (title.Length == 0 || title == "Program Manager") return true;
                 string process;
                 try { using (var p = Process.GetProcessById((int)id)) process = p.ProcessName; }
-                catch { process = id.ToString(); }
-                result.Add(new Target { Handle = h, ProcessId = id, Title = process + "  ·  " + title });
+                catch { process = null; }
+                result.Add(new Target { Handle = h, ProcessId = id, Program=process, Title = (process ?? id.ToString()) + "  ·  " + title });
                 return true;
             }, IntPtr.Zero);
             result.Sort((x,y) => String.Compare(x.Title, y.Title, StringComparison.CurrentCultureIgnoreCase));

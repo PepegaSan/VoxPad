@@ -17,7 +17,7 @@ using System.Collections.Generic;
 
 namespace VoxPad
 {
-    internal static class Pruefung
+    internal static partial class Pruefung
     {
         static void Assert(bool ok, string what)
         {
@@ -92,7 +92,7 @@ namespace VoxPad
             {
                 var app = new Application();
                 var ui = new App(file);
-                Assert(ui.View.Title=="VoxPad 1.4","Fenstertitel VoxPad");
+                Assert(ui.View.Title=="VoxPad 1.5","Fenstertitel VoxPad");
                 Assert(Offline.NormalizeNumbers("{\"conf\":0,955,\"end\":1,25,\"text\":\"4,5\"}")==
                     "{\"conf\":0.955,\"end\":1.25,\"text\":\"4,5\"}","Decimal commas in native speech results");
                 Assert(Offline.NormalizeNumbers("{\"conf\":1.0,\"start\":0.25}")==
@@ -425,7 +425,12 @@ namespace VoxPad
                     Console.WriteLine(ui.Ui<TextBlock>("LastWord").Text+" "+ui.Ui<TextBlock>("Result").Text);
                     bool hit=ui.Ui<TextBlock>("LastKey").Text=="4" && ui.Ui<TextBlock>("ResultLabel").Text==L.T("TREFFER 1","MATCH 1");
                     if(vosk) Capture(ui,"Eingang",998,781);
-                    Click(ui,"Start");
+                    ui.Stop();
+                    int late=0;
+                    current.Level+=delegate { late++; };
+                    Feed(current,test,1.0);
+                    current.Dispose();
+                    Assert(late==0,"Late audio ignored after stop");
                     Assert(hit,"PCM input to first match · "+L.Code);
                 }
             }
@@ -792,7 +797,7 @@ namespace VoxPad
                         Feed(l,Pcm(synth,"vier vier"),1);Pump(400);
                         Assert(String.Join(",",target.Log)=="+D,-D,+4,-4,+4,-4","Two separate taps "+String.Join(",",target.Log));
                     }
-                    Click(ui,"Start");
+                    ui.Stop();
                 }
             }
             app.Shutdown();
@@ -802,7 +807,10 @@ namespace VoxPad
         {
             try
             {
-                if (args.Contains("--training")) TrainingTest();
+                if (args.Contains("--live-update")) TestPublicRelease();
+                else if (args.Contains("--updates")) TestUpdates();
+                else if (args.Contains("--games")) TestGames();
+                else if (args.Contains("--training")) TrainingTest();
                 else if (args.Contains("--profiles")) ProfileTest();
                 else if (args.Contains("--english")) EnglishAudio();
                 else if (args.Contains("--signal")) Pipeline();

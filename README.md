@@ -4,7 +4,7 @@
 
 [**Download VoxPad.exe for Windows x64**](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe) · [SHA-256 checksum](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe.sha256) · [Release notes](https://github.com/PepegaSan/VoxPad/releases/latest)
 
-**New in 1.4.0** · [Train any command](#train-your-own-pronunciation) in English or German. Each saved round adds three examples of your pronunciation and keeps your earlier ones.
+**New in 1.5.0** · [Give each game its own commands](#game-profiles) and [install updates from GitHub](#updates) without losing your settings or voice training.
 
 ![VoxPad in English test mode with the input selector, recognition threshold, and the twelve default voice commands](docs/voxpad.png)
 
@@ -25,6 +25,25 @@ Open your game first. Stop the microphone, select **Game mode**, pick the game w
 **Say “stop” to release all keys and keep listening.** Say “microphone off” or press **F8** to release keys and stop listening. If F8 is already assigned, check the hint below the microphone button for the available shortcut.
 
 In-game chat is part of the same window. Stop the microphone before typing. Speech recognition can make mistakes and has a short delay. Test your commands before relying on them. Some games restrict or ignore simulated input. Check your game's rules before using VoxPad.
+
+## Game profiles
+
+1. Stop listening. Next to **Profile**, choose **+ New profile** and give it a name.
+2. Select a running game window or type its executable filename, such as `ExampleGame.exe`. Select the game itself if it also has a launcher.
+3. Keep the copy option checked to start with your current commands, or clear it for a blank list. **Save** opens the new profile. Changes to the copy are independent of the original.
+4. Choose **New command**. For example, say you use **4** for a healing ability. Assign “heal” to **4** with **Tap**. Choose the key you actually use in your game. VoxPad does not read the game's action bar.
+5. Try it in **Test mode**. In **Game mode**, choosing a window loads the profile associated with its executable name. Start the microphone and switch to that exact window.
+
+<details>
+<summary>Preview the profile editor</summary>
+
+![Creating an Adventure profile for ExampleGame.exe](docs/game-profile.png)
+
+</details>
+
+The app starts in **Default**. Games without a linked profile use Default. You can link one profile per executable name per language. Two installations with the same EXE name share a profile. Only the specific foreground window you selected can receive a press. Switching away releases held keys.
+
+Use the pencil button to rename, relink or delete a game profile. Profiles share voice training within the same language and prefix setting. A trained word is active only if it is in the current command list. The same phrase can trigger different keys in different games.
 
 ## Default commands
 
@@ -69,7 +88,7 @@ Enable **Require “key” before commands** to say “key four” instead of �
 3. Select **Start training**. Say the displayed command three times at your usual volume, waiting for the prompt to change each time. **Retry this command** restarts the current word. Training sends no keystrokes.
 4. The microphone turns off after the last sample. **Save** adds three examples for each selected command and finishes training. **Save and repeat** saves the round and turns the microphone back on for the same commands. You can also train the same command again later. The sample count next to each phrase increases from 3 to 6, 9 and so on.
 5. Try a slightly different speaking pace in another round. Verify the results in **Test mode**. Cancel, F8, leaving the window during capture or one minute without an accepted sample discards only the unsaved round.
-6. To clear all rounds for a command, select it in **Voice training**, click **Delete patterns** and confirm. Other commands and your key bindings stay in place.
+6. To clear all rounds for a command, select it in **Voice training**, click **Delete patterns** and confirm. This clears that word's examples across profiles using the same language and prefix setting. Other commands and key bindings stay in place.
 
 Patterns help Vosk compare short sounds. The message under the level meter tells you when a pattern has helped. Similar words or a missing initial sound can still lead to a missed or mistaken command. The confidence threshold still applies. The Windows engine does not use this training. Languages and prefix modes have separate patterns. With the prefix enabled, say the whole phrase including “key” or “Taste”.
 
@@ -86,15 +105,27 @@ VoxPad compares each round separately and looks for two close matches within the
 | Vosk reports an unknown word | Train that command with the prefix off, use a different word or select the **Windows** engine. The latter requires the corresponding Windows desktop speech recognizer for US English or German (Germany). |
 | Keys show up in test mode but not in the game | Select the correct game window, start game mode and focus that window. The application may not accept simulated input. |
 
-## Privacy and updates
+## Updates
+
+**Upgrading from 1.4 or earlier** — Close VoxPad and replace your EXE once with the [latest download](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe). Version 1.5.0 introduces the built-in updater.
+
+At startup, VoxPad checks the [latest stable GitHub release](https://github.com/PepegaSan/VoxPad/releases/latest) in the background. A newer version appears at the top of the window. To check manually or switch off startup checks, stop the microphone and open **Updates**. Speech recognition still works without an internet connection.
+
+Choose **Install update** to download and install the new version. Keep VoxPad in a folder you can write to. The updater checks the version, size and SHA-256 hash against GitHub's release metadata and the checksum file. These checks rely on the same GitHub repository. The EXE is unsigned. VoxPad restarts in test mode with the microphone off.
+
+The installer replaces only the program file. If it cannot launch the new EXE, it attempts to restore the previous one. If an update fails, you can still download the EXE manually.
+
+## Privacy and local data
 
 VoxPad processes speech locally. It keeps temporary audio buffers in memory and does not save recordings or send speech to a server. Selecting a microphone does not change Windows settings.
 
 When you save training, VoxPad stores numerical voice features and the corresponding phrases locally in files named `Patterns.*.dat` under `%LOCALAPPDATA%\SprachTaste`. Treat them as personal data. To clear all training, close the app and remove just those pattern files.
 
-If you tested VoxPad 1.3, version 1.4 reads your existing samples. Saving another round upgrades the profile to a format that supports multiple rounds. Version 1.3 cannot read the upgraded file. If you plan to switch back, keep a copy of your 1.3 pattern files before saving with 1.4.
+Update checks contact GitHub without a personal access token. They do not send your bindings, game names, voice patterns or audio.
 
-To update, close VoxPad and replace the EXE. For compatibility with earlier versions, data stays in `%LOCALAPPDATA%\SprachTaste`. German commands use `Befehle.xml`, English commands use `Commands.en.xml`, and `language.txt` stores the language selection. The Vosk subfolder holds the runtime, extracted models and third-party notices. To reset a language, close VoxPad and rename its XML file.
+Data stays in `%LOCALAPPDATA%\SprachTaste`. German default commands use `Befehle.xml`, English default commands use `Commands.en.xml`, and `language.txt` stores the language selection. Game profiles live under `Profiles\de` and `Profiles\en`. The update preference is stored in `update-check.txt`. The Vosk subfolder holds the runtime, extracted models and third-party notices.
+
+If you tested VoxPad 1.3, saving another round upgrades the file to the multiple-round format used from 1.4 onward. Keep a copy of your 1.3 pattern files before saving if you plan to return to 1.3.
 
 ## Build from source
 
@@ -114,6 +145,8 @@ New-Item -ItemType Directory -Force -Path test-output | Out-Null
 Push-Location test-output
 ..\Tests.exe
 ..\Tests.exe --profiles
+..\Tests.exe --updates
+..\Tests.exe --games
 ..\Tests.exe --english
 ..\Tests.exe --vosk
 ..\Tests.exe --training
@@ -122,6 +155,8 @@ Push-Location test-output
 Pop-Location
 ```
 
-The first two checks cover key state, configuration and language switching. Audio checks use installed Windows desktop voices. The last two also require Windows speech recognition for the languages under test. The tests use synthetic audio and simulated key events, so they do not activate the microphone or type into another program.
+These checks use synthetic audio and simulated key events. They do not activate the microphone or type into another program. Audio tests require installed Windows desktop voices. The last two checks also require Windows speech recognition for the languages under test.
+
+An optional network test, `..\Tests.exe --live-update`, downloads and verifies the latest public release in a temporary directory. It does not install or run the downloaded EXE.
 
 See [Third-party notices](THIRD_PARTY_NOTICES.md) for the Vosk models, API and runtime components.

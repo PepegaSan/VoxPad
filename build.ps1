@@ -35,11 +35,14 @@ try {
     foreach ($assembly in 'System.Xaml','System.Xml.Linq','System.IO.Compression','System.Web.Extensions') {
         $opts += "/reference:$net\$assembly.dll"
     }
-    $files = @('App.cs','Language.cs','Core.cs','Windows.cs','Audio.cs','Offline.cs','WordPatterns.cs','Training.cs')
+    & "$net\csc.exe" /nologo /codepage:65001 /optimize+ /platform:x64 /target:winexe /win32manifest:VoxPad.manifest /reference:System.Windows.Forms.dll /out:Pakete\VoxPadUpdate.exe UpdateHost.cs UpdateFiles.cs
+    if ($LASTEXITCODE -ne 0) { throw 'Update helper build failed' }
+    $opts += '/resource:Pakete\VoxPadUpdate.exe,VoxPadUpdate.exe'
+    $files = @('App.cs','Language.cs','Core.cs','Windows.cs','Audio.cs','Offline.cs','WordPatterns.cs','Training.cs','Profiles.cs','UpdateFiles.cs','Updates.cs')
     & "$net\csc.exe" @opts /target:winexe /out:VoxPad.exe @files
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     if ($Tests) {
-        & "$net\csc.exe" @opts /target:exe /main:VoxPad.Pruefung /out:Tests.exe @files Tests.cs
+        & "$net\csc.exe" @opts /target:exe /main:VoxPad.Pruefung /out:Tests.exe @files Tests.cs FeatureTests.cs
         if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }
     }
 } finally { Pop-Location }

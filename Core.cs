@@ -47,6 +47,12 @@ namespace VoxPad
         internal List<Binding> Commands = new List<Binding>();
         internal bool Prefix;
         internal string Device = "";
+        internal string ProfileName="",Program="";
+        internal bool IsGameProfile { get { return Program.Length!=0; } }
+        internal bool Matches(Target window)
+        {
+            return !IsGameProfile || (window!=null && String.Equals(window.Program,Program,StringComparison.OrdinalIgnoreCase));
+        }
         internal bool WindowsEngine;
         internal int Threshold = 60;
         internal static Settings Default()
@@ -112,6 +118,10 @@ namespace VoxPad
                 if (root.Name != "SprachTaste") throw new InvalidDataException();
                 cfg.Prefix = (bool)root.Attribute("Vorsatz");
                 cfg.Device = (string)root.Attribute("Mikrofon") ?? "";
+                cfg.ProfileName=(string)root.Attribute("Profil") ?? "";
+                cfg.Program=(string)root.Attribute("Programm") ?? "";
+                if(cfg.IsGameProfile && (String.IsNullOrWhiteSpace(cfg.ProfileName) || cfg.ProfileName.Length>48
+                    || cfg.Program!=GameProfile.Normalize(cfg.Program))) throw new InvalidDataException();
                 cfg.WindowsEngine = (bool?)root.Attribute("WindowsErkennung") ?? false;
                 cfg.Threshold = (int)root.Attribute("Schwelle");
                 if (cfg.Threshold < 5 || cfg.Threshold > 95) throw new InvalidDataException();
@@ -122,7 +132,7 @@ namespace VoxPad
                     cfg.Commands.Add(item);
                 }
             }
-            if (cfg.Commands.Count == 0) throw new InvalidDataException();
+                if (cfg.Commands.Count == 0 && !cfg.IsGameProfile) throw new InvalidDataException();
             return cfg;
         }
 
@@ -132,6 +142,7 @@ namespace VoxPad
             var root = new XElement("SprachTaste", new XAttribute("Vorsatz", Prefix), new XAttribute("Schwelle", Threshold),
                 new XAttribute("Mikrofon", Device), new XAttribute("WindowsErkennung",WindowsEngine),
                 Commands.Select(b => new XElement("Befehl", new XAttribute("Wort", b.Word), new XAttribute("Taste", b.Key), new XAttribute("DauerMs",b.Duration))));
+            if(IsGameProfile) { root.SetAttributeValue("Profil",ProfileName); root.SetAttributeValue("Programm",Program); }
             string temp = path + ".tmp";
             root.Save(temp);
             if (File.Exists(path)) File.Replace(temp, path, null);
@@ -151,6 +162,8 @@ namespace VoxPad
     // Ein eigener Erkenner pro laufender Sitzung. Keine Diktatgrammatik.
     internal sealed class Listener : IDisposable
     {
+        readonly object feedLock=new object();
+        bool closed;
         internal readonly SpeechRecognitionEngine Engine;
         readonly Dictionary<string,Binding> phrases;
         internal event Action<Heard> Recognized;
@@ -251,14 +264,26 @@ namespace VoxPad
         }
         internal void Feed(byte[] chunk)
         {
-            double rms=Rms(chunk);
-            int value=(int)Math.Max(0,Math.Min(100,(20*Math.Log10(Math.Max(1,rms)/32768.0)+70)*100/70));
-            if(Level!=null) Level(value);
-            if(offline!=null) offline.Push(chunk,rms);
-            else stream.Push(chunk);
+            lock(feedLock)
+            {
+                if(closed) return;
+                double rms=Rms(chunk);
+                int value=(int)Math.Max(0,Math.Min(100,(20*Math.Log10(Math.Max(1,rms)/32768.0)+70)*100/70));
+                if(Level!=null) Level(value);
+                if(closed) return;
+                if(offline!=null) offline.Push(chunk,rms);
+                else stream.Push(chunk);
+            }
         }
         public void Dispose()
         {
+            // Drain in-flight callbacks before freeing the native recognizer.
+            // Release the lock before AudioInput joins its worker thread.
+            lock(feedLock)
+            {
+                if(closed) return;
+                closed=true;
+            }
             if(input!=null) input.Dispose();
             if(offline!=null) offline.Dispose();
             if(stream!=null) stream.Dispose();

@@ -16,6 +16,10 @@
 /*.png
 /*.xml
 /language.txt
+/Profiles/
+/update-check.txt
+/.VoxPad-*/
+/download-*/
 Patterns.*.dat
 Patterns.*.dat.new
 *.tmp

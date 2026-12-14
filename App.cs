@@ -19,7 +19,7 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("VoxPad")]
 [assembly: AssemblyDescription("Offline voice commands for the keyboard")]
 [assembly: AssemblyProduct("VoxPad")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace VoxPad
@@ -70,7 +70,7 @@ namespace VoxPad
                 try
                 {
                     var app = new Application();
-                    var ui = new App(L.Profile(dir));
+                    var ui = new App(L.Profile(dir),true);
                     app.DispatcherUnhandledException += delegate { ui.keys.ReleaseAll(); };
                     app.SessionEnding += delegate { ui.EndTraining(); ui.Stop(); };
                     try { app.Run(ui.View); }
@@ -103,9 +103,10 @@ namespace VoxPad
         ComboBox ActionList { get { return Ui<ComboBox>("ActionList"); } }
         TextBox Input { get { return Ui<TextBox>("Input"); } }
 
-        internal App(string path)
+        internal App(string path,bool autoUpdate=false)
         {
-            file = path;
+            defaultFile=file=path;
+            dataDir=Path.GetDirectoryName(path);
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"))
                 View = (Window)XamlReader.Load(stream);
             View.Resources.MergedDictionaries.Add(L.Resources());
@@ -191,10 +192,13 @@ namespace VoxPad
             WindowList.SelectionChanged += delegate
             {
                 Show("SelectLabel", WindowList.SelectedIndex < 0);
+                if(!Running && game && !refreshing) MatchSelectedWindow();
                 if (!Running) ResetPreview();
             };
             Click("Start", delegate { if (Running) Stop(); else Start(); });
             SetupTraining();
+            SetupProfiles();
+            SetupUpdates(autoUpdate);
             Click("New", delegate { Edit(null); });
             Click("Cancel", CloseDialog);
             Click("Save", Save);
@@ -214,7 +218,7 @@ namespace VoxPad
         void ChangeLanguage(bool english)
         {
             if(Running || L.English==english) return;
-            string dir=Path.GetDirectoryName(file);
+            string dir=dataDir;
             refreshing=true;
             try
             {
@@ -227,7 +231,7 @@ namespace VoxPad
                 }
                 View.Resources.MergedDictionaries[0]=L.Resources();
                 string selectedDevice=Config.Device;
-                file=L.Profile(dir);
+                defaultFile=file=L.Profile(dir);
                 loadFailed=false;
                 try { Config=Settings.Read(file); }
                 catch { Config=Settings.Default();loadFailed=true; }
@@ -238,6 +242,9 @@ namespace VoxPad
                 Ui<Slider>("Threshold").Value=Config.Threshold;
                 Text("ThresholdLabel").Text=Config.Threshold+" %";
                 Text("Held").Text="–";
+                WindowList.SelectedIndex=-1;
+                ReloadProfiles();
+                RefreshUpdateButton();
                 RefreshRows();
                 SetMode(false);
                 SetControls(false);
@@ -304,6 +311,13 @@ namespace VoxPad
 
         void ResetPreview()
         {
+            if(Config.Commands.Count==0)
+            {
+                Text("LastWord").Text="–"; Text("LastWord").ToolTip=null; Text("LastKey").Text="–";
+                Text("Confidence").Text=""; Text("ResultLabel").Text=L.T("LEERES PROFIL","EMPTY PROFILE");
+                Status(L.T("Lege mit „Neuer Befehl“ die erste Taste fest.","Choose “New command” to assign your first key."),soft);
+                return;
+            }
             var example = Config.Commands.FirstOrDefault(b => b.Word == L.T("vier","four")) ?? Config.Commands[0];
             Preview(example, null);
             Status(game ? (WindowList.SelectedIndex < 0 ? L.T("Wähle zuerst ein Spielfenster.","Select a game window first.") : L.T("Die Taste geht nur ans aktive Spielfenster.","Only the active game window receives keys."))
@@ -328,6 +342,9 @@ namespace VoxPad
             var list = Ui<StackPanel>("Rows");
             list.Children.Clear(); rows.Clear();
             Text("Count").Text = Config.Commands.Count.ToString();
+            Show("EmptyList",Config.Commands.Count==0);
+            Btn("Start").IsEnabled=Config.Commands.Count>0;
+            Btn("Train").IsEnabled=!Running && Config.Commands.Count>0;
             Ui<Border>("Track").Background = Config.Prefix ? green : ColorOf("#455165");
             Ui<Ellipse>("Knob").HorizontalAlignment = Config.Prefix ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             Ui<Ellipse>("Knob").Fill = Config.Prefix ? dark : Brushes.White;
@@ -377,6 +394,7 @@ namespace VoxPad
         void CloseDialog()
         {
             EndTraining(); pendingPatterns=null; captureFactory=null; storedPatterns=null;
+            Show("ProfilePanel",false); Show("UpdatePanel",false);
             Show("TrainPanel",false); Show("Overlay",false);
             Ui<Grid>("Page").IsEnabled = true; editing = null; Btn("Start").Focus();
         }
@@ -388,7 +406,7 @@ namespace VoxPad
             Text("EditHint").Text = Config.Prefix ? L.T("„Taste“ wird beim Sprechen vorangestellt.","Start each spoken command with “key”.") : L.T("Schreib Zahlen als Wort, z. B. „vier“.","Spell out numbers, such as “four”.");
             Text("Error").Text = "";
             Btn("Remove").Content = L.T("Löschen","Delete");
-            Show("Remove", b != null && Config.Commands.Count > 1);
+            Show("Remove", b != null && (Config.IsGameProfile || Config.Commands.Count > 1));
             Input.Text = b == null ? "" : b.Word;
             KeyList.SelectedItem = b == null ? "1" : L.Key(b.Key);
             ActionList.SelectedItem = Binding.Actions[b == null ? 0 : b.Duration];
@@ -408,7 +426,7 @@ namespace VoxPad
         }
         void Remove()
         {
-            if (editing == null || Config.Commands.Count <= 1) return;
+            if (editing == null || (!Config.IsGameProfile && Config.Commands.Count <= 1)) return;
             if (!deleting) { deleting = true; Btn("Remove").Content = L.T("Ja, löschen","Yes, delete"); Text("Error").Text = L.T("Diesen Sprachbefehl wirklich löschen?","Delete this voice command?"); return; }
             Config.Commands.Remove(editing);
             Persist(); CloseDialog(); RefreshRows(); ResetPreview();
@@ -417,7 +435,8 @@ namespace VoxPad
         {
             if(e.Key==Key.F8 && trainingInput!=null) { e.Handled=true; CloseDialog(); return; }
             if (e.Key==Key.F8 && Running) { e.Handled = true; Stop(); return; }
-            if (!Ui<Grid>("Overlay").IsVisible || KeyList.IsDropDownOpen || ActionList.IsDropDownOpen) return;
+            if (!Ui<Grid>("Overlay").IsVisible || KeyList.IsDropDownOpen || ActionList.IsDropDownOpen || Ui<ComboBox>("ProfileWindow").IsDropDownOpen) return;
+            if(e.Key==Key.Escape && Ui<Border>("UpdatePanel").IsVisible) { e.Handled=true; CloseUpdates(); return; }
             if (e.Key==Key.Escape) { e.Handled = true; CloseDialog(); }
             else if (e.Key==Key.Enter && Input.IsKeyboardFocusWithin) { e.Handled = true; Save(); }
         }
@@ -433,8 +452,10 @@ namespace VoxPad
 
         void SetControls(bool on)
         {
-            foreach (var name in new[] {"Game","Test","Prefix","Reload","Windows","Help","Device","EngineKind","RefreshDevices","Locale","Train"})
+            foreach (var name in new[] {"Game","Test","Prefix","Reload","Windows","Help","Device","EngineKind","RefreshDevices","Locale","Train","ProfileList","ProfileNew","Updates"})
                 Ui<UIElement>(name).IsEnabled = !on;
+            Btn("ProfileEdit").IsEnabled=!on && Config.IsGameProfile;
+            Btn("Train").IsEnabled=!on && Config.Commands.Count>0;
             Btn("New").IsEnabled = !on && Config.Commands.Count < Settings.MaxCount;
             foreach (var row in rows.Values)
             {
@@ -463,11 +484,12 @@ namespace VoxPad
         void Start()
         {
             if (Running) return;
+            if(Config.Commands.Count==0) { ResetPreview();return; }
             if (!keys.ReleaseAll()) { Status(L.T("Tastenfreigabe fehlgeschlagen. Prüfe die Tastatur.","Key release failed. Check your keyboard."),warn); return; }
             var microphone=Devices.SelectedItem as Microphone;
             if(microphone==null) { RefreshDevices(); Status(L.T("Wähle oben den gewünschten Eingang.","Select an input at the top."),warn); return; }
             var chosen = game ? WindowList.SelectedItem as Target : null;
-            if (game && (chosen == null || !chosen.Exists))
+            if (game && (chosen == null || !chosen.Exists || !Config.Matches(chosen)))
             {
                 RefreshTargets(); Status(L.T("Bitte wähle ein geöffnetes Spielfenster.","Choose an open game window."),warn); return;
             }
@@ -496,6 +518,7 @@ namespace VoxPad
 
         internal void BeginListening(Listener current, Action startAudio, Target chosen=null)
         {
+            if(chosen!=null && !Config.Matches(chosen)) throw new InvalidOperationException(L.T("Dieses Fenster gehört nicht zum Profil.","This window does not match the game profile."));
             target=chosen;
             game=chosen!=null;
             listener = current;
@@ -549,7 +572,7 @@ namespace VoxPad
         void ApplyWord(Heard word,bool ok)
         {
             repeat=null;
-            var outcome = Decision.Evaluate(word, Config.Threshold, game, ok, k => keys.Apply(word.Command,clock.ElapsedMilliseconds,target.SendDown));
+            var outcome = Decision.Evaluate(word, Config.Threshold, game, ok && Config.Matches(target), k => keys.Apply(word.Command,clock.ElapsedMilliseconds,target.SendDown));
             if (outcome == Outcome.Stop) { Stop(); return; }
             lastAdvice=0;
             if (outcome == Outcome.Release)
@@ -633,7 +656,7 @@ namespace VoxPad
                 if (keys.ReleaseAll()) { timer.Stop(); RefreshHeld(); }
                 return;
             }
-            if (!registered && Keyboard.StopPressed) { Stop(); return; }
+            if (handle!=IntPtr.Zero && !registered && Keyboard.StopPressed) { Stop(); return; }
             if (game)
             {
                 if (!target.Exists) { Stop(); RefreshTargets(); Status(L.T("Spielfenster geschlossen. Mikrofon aus.","Game window closed. Microphone off."),soft); return; }
@@ -672,7 +695,7 @@ namespace VoxPad
                 flashEnd = DateTime.MinValue;
             }
         }
-        void Stop()
+        internal void Stop()
         {
             var old = listener;
             listener = null; canSend = false; repeat=null;

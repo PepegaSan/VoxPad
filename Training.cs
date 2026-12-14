@@ -20,7 +20,7 @@ namespace VoxPad
         string trainingLoadError;
         WordPatterns storedPatterns,pendingPatterns;
         Binding[] selectedWords;
-        string PatternFile { get { return WordPatterns.Filename(Path.GetDirectoryName(file),Config.Prefix); } }
+        string PatternFile { get { return WordPatterns.Filename(dataDir,Config.Prefix); } }
 
         WordPatterns ReadPatterns()
         {
@@ -140,8 +140,8 @@ namespace VoxPad
                 eraseConfirmed=true;
                 Btn("TrainErase").Content=L.T("Ja, löschen","Confirm delete");
                 int total=selectedWords.Sum(b=>storedPatterns.Count(WordPatterns.Id(b,Config.Prefix)));
-                TrainingHint(L.T("Alle "+total+" Beispiele der Auswahl aus sämtlichen Runden löschen? Die Belegung bleibt erhalten.",
-                    "Delete all "+total+" samples from every round for the selected commands? Key bindings stay in place."),true);
+                TrainingHint(L.T("Alle "+total+" Beispiele der Auswahl für alle Profile löschen? Die Belegungen bleiben erhalten.",
+                    "Delete all "+total+" samples for these commands across all profiles? Key bindings stay in place."),true);
                 return;
             }
             try

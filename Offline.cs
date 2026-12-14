@@ -157,10 +157,14 @@ namespace VoxPad
             segments=new SpeechSegments(onBegin,pcm=>{ if(pcm==null) result("",0); else Decode(pcm); });
         }
 
-        internal void Push(byte[] block,double rms) { segments.Push(block,rms); }
+        internal void Push(byte[] block,double rms)
+        {
+            if(recognizer!=IntPtr.Zero) segments.Push(block,rms);
+        }
 
         void Decode(byte[] pcm)
         {
+            if(recognizer==IntPtr.Zero) return;
             // Leise Einzelwörter anheben, ohne Windows oder das Eingabegerät zu verändern.
             int peak=1;
             for(int i=0;i+1<pcm.Length;i+=2)
