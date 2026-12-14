@@ -4,7 +4,7 @@
 
 [**Download VoxPad.exe for Windows x64**](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe) · [SHA-256 checksum](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe.sha256) · [Release notes](https://github.com/PepegaSan/VoxPad/releases/latest)
 
-**New in 1.6.0** · [Send a keyboard shortcut](#keyboard-shortcuts) with one spoken command. [Create multiple profiles for the same game](#game-profiles) and switch between characters without changing windows.
+**New in 1.7.0** · [Save and restore all your profiles and voice training](#back-up-and-restore) in one file. VoxPad can [reconnect after an audio interruption](#microphone-interruptions) and shows why listening stopped.
 
 ![VoxPad in English test mode with the input selector, recognition threshold, and the twelve default voice commands](docs/voxpad.png)
 
@@ -106,11 +106,37 @@ Patterns help Vosk compare short sounds. The message under the level meter tells
 
 VoxPad compares each round separately and looks for two close matches within the same round. Training a second phrase on the same key keeps the two phrases separate. More examples can help with variations in pronunciation. Accuracy can still vary, especially with background noise.
 
+## Back up and restore
+
+VoxPad saves changes locally as you make them. To copy everything to another PC or keep a separate backup, stop listening and choose **Backup** next to **Profile**.
+
+1. Select **Save everything** and choose where to save the ZIP. VoxPad checks the file after writing it. Both languages, default commands, game profiles, shortcuts, last profile choices per game, microphone and recognition settings, update preference and all saved training rounds are included.
+2. To restore, choose **Load backup** and select your ZIP. Review the counts of game profiles, commands and training samples. Cancelling leaves the current data intact.
+3. **Replace now** replaces the data for **both** languages. Profiles and training absent from the backup are removed from the active configuration. VoxPad saves the previous data first under `%LOCALAPPDATA%\SprachTaste\Backups`. Use **Load backup** to restore a previous copy. After a restore, check your microphone and profile in **Test mode**.
+
+Keep the ZIP private. It is unencrypted and can contain personal voice features, game names and bindings. Load only backups you trust. Checksums detect damaged files and do not verify who created them. Backups exclude recordings, program files, speech models and other backups. If you delete a voice pattern in VoxPad, copies in existing backup files remain until you remove those files.
+
+<details>
+<summary>Preview the backup panel</summary>
+
+![Backup options to save everything to a ZIP file or load an existing backup](docs/backup.png)
+
+</details>
+
+## Microphone interruptions
+
+Test and game modes have no inactivity timer. A quiet audio stream keeps listening active. Losing focus releases the keys and waits for the selected window. Closing the selected game window stops listening.
+
+If the input stops delivering audio buffers for 2.5 seconds or the audio connection breaks, VoxPad releases its keys, discards pending repeats and makes up to three reconnect attempts. It looks for a unique match for the original input name and never falls back to another microphone. Say a fresh command after the connection returns.
+
+Use the stop button or **F8** to cancel recovery. A deliberate stop, an engine error or closing the game does not trigger a restart. The time and reason for a stop appear under the microphone meter. Voice training has its own one-minute timeout without an accepted example.
+
 ## Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
 | The meter stays flat when you speak | Check the selected input and Windows microphone access for desktop apps. Refresh the input list. If you use a virtual microphone, try the physical one for comparison. |
+| Listening stopped in a game | Read the reason under the meter before restarting. For an input interruption, check the selected device and any virtual audio software, refresh the list and start listening again. |
 | The meter moves but the key does not appear | Check the language and prefix switch. Say one command, then pause. Try a longer phrase. The message under the meter describes the latest sound, while the match panel retains the last recognized command. |
 | The app reports a match below the threshold | Reduce the threshold slightly and retest. Lowering it cannot recover a word the recognizer never matched. |
 | Unexpected commands trigger | Try a more distinct phrase, enable the prefix or raise the threshold. A high score is not a guarantee of accuracy. |
@@ -160,6 +186,8 @@ Push-Location test-output
 ..\Tests.exe
 ..\Tests.exe --profiles
 ..\Tests.exe --updates
+..\Tests.exe --backup
+..\Tests.exe --input
 ..\Tests.exe --games
 ..\Tests.exe --english
 ..\Tests.exe --vosk

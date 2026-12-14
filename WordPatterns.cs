@@ -294,8 +294,12 @@ namespace VoxPad
         internal static WordPatterns ReadAll(string path,bool prefix)
         {
             if(!File.Exists(path)) return null;
+            using(var file=File.OpenRead(path)) return Read(file,prefix);
+        }
+
+        internal static WordPatterns Read(Stream file,bool prefix)
+        {
             var set=new WordPatterns {Prefix=prefix};
-            using(var file=File.OpenRead(path))
             using(var reader=new BinaryReader(file))
             {
                 int format=reader.ReadInt32();

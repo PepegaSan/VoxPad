@@ -6,11 +6,18 @@ using System.Threading;
 
 namespace VoxPad
 {
+    // Missing audio buffers are different from valid buffers full of silence.
+    // Only device failures are eligible for a reconnect.
+    internal sealed class InputLostException : IOException
+    {
+        internal InputLostException(string text,Exception inner=null) : base(text,inner) {}
+    }
+
     internal sealed class Microphone
     {
         internal readonly uint Id;
         internal readonly string Name;
-        Microphone(uint id, string name) { Id=id; Name=name; }
+        internal Microphone(uint id, string name) { Id=id; Name=name; }
         public override string ToString() { return Name; }
         [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
         struct Caps
@@ -110,16 +117,17 @@ namespace VoxPad
                         int next=0;
                         while(!finish)
                         {
-                            if(!ready.WaitOne(2500)) throw new IOException(L.T("Vom gewählten Mikrofon kommen keine Daten mehr.","The selected input stopped sending audio."));
+                            if(!ready.WaitOne(2500)) throw new InputLostException(L.T("Vom gewählten Mikrofon kommen keine Daten mehr.","The selected input stopped sending audio."));
                             while(!finish)
                             {
                                 IntPtr addr=slots[next];
                                 var h=(Header)Marshal.PtrToStructure(addr,typeof(Header));
                                 if((h.flags&1)==0) break;
-                                if(h.used==0 || h.used>Bytes) throw new IOException(L.T("Die Audioverbindung wurde unterbrochen.","The audio connection was interrupted."));
+                                if(h.used==0 || h.used>Bytes) throw new InputLostException(L.T("Die Audioverbindung wurde unterbrochen.","The audio connection was interrupted."));
                                 var pcm=new byte[h.used];
                                 Marshal.Copy(h.data,pcm,0,pcm.Length);
-                                Check(waveInAddBuffer(device,addr,size));
+                                try { Check(waveInAddBuffer(device,addr,size)); }
+                                catch(InvalidOperationException ex) { throw new InputLostException(ex.Message,ex); }
                                 next=(next+1)%Count;
                                 receive(pcm);
                             }

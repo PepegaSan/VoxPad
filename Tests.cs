@@ -92,7 +92,7 @@ namespace VoxPad
             {
                 var app = new Application();
                 var ui = new App(file);
-                Assert(ui.View.Title=="VoxPad 1.6","Fenstertitel VoxPad");
+                Assert(ui.View.Title=="VoxPad 1.7","Fenstertitel VoxPad");
                 Assert(Offline.NormalizeNumbers("{\"conf\":0,955,\"end\":1,25,\"text\":\"4,5\"}")==
                     "{\"conf\":0.955,\"end\":1.25,\"text\":\"4,5\"}","Decimal commas in native speech results");
                 Assert(Offline.NormalizeNumbers("{\"conf\":1.0,\"start\":0.25}")==
@@ -840,6 +840,8 @@ namespace VoxPad
                 if (args.Contains("--live-update")) TestPublicRelease();
                 else if (args.Contains("--updates")) TestUpdates();
                 else if (args.Contains("--games")) TestGames();
+                else if (args.Contains("--input")) TestInputLoss();
+                else if (args.Contains("--backup")) TestBackup();
                 else if (args.Contains("--training")) TrainingTest();
                 else if (args.Contains("--profiles")) ProfileTest();
                 else if (args.Contains("--english")) EnglishAudio();

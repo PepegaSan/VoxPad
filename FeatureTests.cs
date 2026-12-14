@@ -11,6 +11,81 @@ namespace VoxPad
 {
     internal static partial class Pruefung
     {
+        static void TestInputLoss()
+        {
+            OfflineFiles.Root=Path.Combine(Environment.CurrentDirectory,"Modell-Test");
+            string dir=Path.Combine(Environment.CurrentDirectory,"input-"+Guid.NewGuid().ToString("N"));
+            var application=new Application();
+            var ui=new App(L.Profile(dir));
+            const string name="Test input";
+            var source=new Microphone(8,name);
+            var other=new Microphone(4,"Other");
+            Assert(App.SameInput(new[]{other,source},name)==source,"Reconnect to same input name even if numeric ID changes");
+            foreach(var available in new[]{new[]{other},new[]{source,new Microphone(1,name)}})
+            {
+                bool blocked=false;
+                try { App.SameInput(available,name); } catch(InputLostException) { blocked=true; }
+                Assert(blocked,"No fallback to a different or ambiguous microphone");
+            }
+            var lost=new InputLostException("Lost");
+            int calls=0;
+            var game=new TestTarget {Program="Test",Title="Test"};
+            using(var synth=new SpeechSynthesizer())
+            {
+                synth.SelectVoiceByHints(VoiceGender.Female,VoiceAge.Adult,0,De);
+                var speech=Pcm(synth,"vier");
+                var first=new Listener(ui.Config,true);
+                byte[] silence=new byte[640];
+                int words=0;
+                first.Recognized+=h=>words++;
+                for(int n=0;n<60*60*50;n++) first.Feed(silence);
+                Assert(words==0,"One hour of silent PCM causes no voice stops");
+                Listener next=null;
+                ui.BeginListening(first,delegate{},game,retry=>{calls++;next=retry;});
+                Feed(first,speech,1);Pump(180);
+                Assert(String.Join(",",game.Log)=="+4,-4","Voice still recognized following one hour of silent audio");
+                Feed(first,Pcm(synth,"vorwärts"),1);Pump(120);
+                Assert(game.Down.Count==1 && !ui.Ui<Button>("BackupMenu").IsEnabled,"Key held before input loss, backup locked");
+                first.InputEnded(lost);Pump(90);
+                Assert(game.Down.Count==0 && ui.Ui<TextBlock>("State").Text.Contains("Verbinde") &&
+                    !ui.Ui<ComboBox>("ProfileList").IsEnabled && ui.Ui<TextBlock>("Held").Text=="–","Drop releases keys and keeps the session locked");
+                Pump(1120);
+                Assert(calls==1 && next!=null && ui.Ui<TextBlock>("State").Text=="Spielmodus aktiv","Automatic reconnect via timer");
+                first.InputEnded(lost);Feed(first,speech,1);Pump(140);
+                Assert(game.Log.Count==4 && calls==1,"Ignore stale callbacks and audio");
+                Feed(next,speech,1);Pump(180);
+                Assert(String.Join(",",game.Log)=="+4,-4,+W,-W,+4,-4","A fresh spoken command is needed after recovery");
+                Feed(next,Pcm(synth,"Mikrofon aus"),1); next.InputEnded(lost); Pump(200);
+                ui.RetryInput();
+                Assert(ui.Ui<TextBlock>("State").Text=="Mikrofon aus" && ui.Ui<TextBlock>("Signal").Text.Contains("Sprachbefehl")
+                    && calls==1,"Explicit voice stop takes priority over an input interruption");
+            }
+            var current=new Listener(ui.Config,true);
+            ui.BeginListening(current,delegate{},null,retry=>calls++);
+            current.InputEnded(lost);Pump(80);
+            Click(ui,"Start");ui.RetryInput();
+            Assert(calls==1 && ui.Ui<TextBlock>("Signal").Text.Contains("Manuell"),"Manual stop cancels pending recovery");
+            current=new Listener(ui.Config,true);
+            ui.BeginListening(current,delegate{},null,retry=>{calls++;throw lost;});
+            current.InputEnded(lost);Pump(80);
+            for(int i=0;i<5;i++) ui.RetryInput();
+            Assert(calls==4 && ui.Ui<TextBlock>("State").Text=="Mikrofon aus" && ui.Ui<TextBlock>("Result").Text.Contains("Drei")
+                && ui.Ui<ComboBox>("ProfileList").IsEnabled,"Missing input stops after three retries");
+            current=new Listener(ui.Config,true);
+            ui.BeginListening(current,delegate{},null,retry=>calls++);
+            current.InputEnded(new IOException("Recognition error"));Pump(80);ui.RetryInput();
+            Assert(calls==4 && ui.Ui<TextBlock>("Signal").Text.Contains("Spracherkennung"),"Engine failures do not reopen audio");
+            current=new Listener(ui.Config,true);
+            ui.BeginListening(current,delegate{},null,retry=>{calls++;current=retry;});
+            for(int i=0;i<4;i++)
+            {
+                current.InputEnded(lost);Pump(50);
+                ui.RetryInput();
+            }
+            Assert(calls==7 && ui.Ui<TextBlock>("State").Text=="Mikrofon aus","Repeated losses after reopening are bounded");
+            application.Shutdown();
+        }
+
         static void TestChords()
         {
             var cfg=Settings.Default();

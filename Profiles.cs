@@ -199,7 +199,7 @@ namespace VoxPad
         void OpenPanel(string name)
         {
             Ui<Grid>("Page").IsEnabled=false;
-            foreach(string panel in new[]{"EditPanel","HelpPanel","TrainPanel","UpdatePanel","ProfilePanel"}) Show(panel,panel==name);
+            foreach(string panel in new[]{"EditPanel","HelpPanel","TrainPanel","UpdatePanel","ProfilePanel","BackupPanel"}) Show(panel,panel==name);
             Show("Overlay",true);
         }
 

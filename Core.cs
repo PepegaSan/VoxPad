@@ -33,9 +33,9 @@ namespace VoxPad
         public string Phrase(bool prefix) { return (prefix ? L.T("Taste ","key ") : "") + Word; }
         public static string Clean(string text) { return Regex.Replace((text ?? "").Trim(), @"\s+", " "); }
         // In einer deutschen Grammatik ist „Tee“ die eindeutige Schreibweise des Lautes T.
-        public static string Spoken(string text)
+        public static string Spoken(string text,bool? english=null)
         {
-            return Regex.Replace(Clean(text), @"\b[tT]\b", L.T("Tee","tea"));
+            return Regex.Replace(Clean(text), @"\b[tT]\b", (english??L.English) ? "tea" : "Tee");
         }
     }
 
@@ -69,7 +69,7 @@ namespace VoxPad
             return s;
         }
 
-        internal string Check(Binding item, Binding original)
+        internal string Check(Binding item, Binding original,bool? english=null)
         {
             if (original == null && Commands.Count >= MaxCount) return L.T("Die Liste enthält schon 100 Befehle.","The list already contains 100 commands.");
             if (item.Word.Length < 1 || item.Word.Length > 40 ||
@@ -77,10 +77,11 @@ namespace VoxPad
                 return L.T("Nutze Buchstaben und Leerzeichen, z. B. „vier“ oder „Karte öffnen“.","Use words like “four” or “open map” without numbers.");
             if (!Keyboard.Valid(item.Key) || !Binding.Actions.ContainsKey(item.Duration)) return L.T("Wähle eine Taste und eine Aktion aus.","Choose a key and an action.");
             if (Keyboard.Reserved(item.Key)) return L.T("Diese Kombination steuert Windows. Wähle eine andere.","This shortcut controls Windows. Choose another combination.");
-            var sound = Binding.Spoken(item.Word);
-            if (new[] { StopWord, ReleaseWord, "Stop" }.Contains(sound, StringComparer.OrdinalIgnoreCase))
+            bool en=english??L.English;
+            var sound = Binding.Spoken(item.Word,en);
+            if (new[] { en ? "microphone off" : "Mikrofon aus", en ? "stop" : "Stopp", "Stop" }.Contains(sound, StringComparer.OrdinalIgnoreCase))
                 return L.T("„Mikrofon aus“ und „Stopp“ sind reserviert.","“Microphone off” and “stop” are reserved.");
-            if (Commands.Any(b => b != original && String.Equals(Binding.Spoken(b.Word), sound, StringComparison.OrdinalIgnoreCase)))
+            if (Commands.Any(b => b != original && String.Equals(Binding.Spoken(b.Word,en), sound, StringComparison.OrdinalIgnoreCase)))
                 return L.T("Dieser Sprachbefehl ist bereits vergeben.","This command is already assigned.");
             return null;
         }
@@ -111,9 +112,14 @@ namespace VoxPad
         internal static Settings Read(string path)
         {
             if (!File.Exists(path)) return Default();
+            using(var src=File.OpenRead(path)) return Read(src,L.English);
+        }
+
+        internal static Settings Read(Stream src,bool english)
+        {
             var cfg = new Settings();
             var limits = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 64000 };
-            using (var rd = XmlReader.Create(path, limits))
+            using (var rd = XmlReader.Create(src, limits))
             {
                 var root = XElement.Load(rd);
                 if (root.Name != "SprachTaste") throw new InvalidDataException();
@@ -129,11 +135,11 @@ namespace VoxPad
                 foreach (var entry in root.Elements("Befehl"))
                 {
                     var item = new Binding(Binding.Clean((string)entry.Attribute("Wort")), (string)entry.Attribute("Taste") ?? "", (int?)entry.Attribute("DauerMs") ?? 0);
-                    if (cfg.Check(item, null) != null) throw new InvalidDataException();
+                    if (cfg.Check(item, null,english) != null) throw new InvalidDataException();
                     cfg.Commands.Add(item);
                 }
             }
-                if (cfg.Commands.Count == 0 && !cfg.IsGameProfile) throw new InvalidDataException();
+            if (cfg.Commands.Count == 0 && !cfg.IsGameProfile) throw new InvalidDataException();
             return cfg;
         }
 
@@ -251,8 +257,9 @@ namespace VoxPad
         internal void Start(Microphone mic)
         {
             Prepare();
-            input=new AudioInput(mic,Feed,delegate(Exception e){if(Ended!=null) Ended(e);});
+            input=new AudioInput(mic,Feed,InputEnded);
         }
+        internal void InputEnded(Exception error) { if(Ended!=null) Ended(error); }
         internal static double Rms(byte[] chunk)
         {
             double power=0;
