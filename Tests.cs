@@ -92,7 +92,7 @@ namespace VoxPad
             {
                 var app = new Application();
                 var ui = new App(file);
-                Assert(ui.View.Title=="VoxPad 1.7","Fenstertitel VoxPad");
+                Assert(ui.View.Title=="VoxPad 1.12.1","Fenstertitel VoxPad");
                 Assert(Offline.NormalizeNumbers("{\"conf\":0,955,\"end\":1,25,\"text\":\"4,5\"}")==
                     "{\"conf\":0.955,\"end\":1.25,\"text\":\"4,5\"}","Decimal commas in native speech results");
                 Assert(Offline.NormalizeNumbers("{\"conf\":1.0,\"start\":0.25}")==
@@ -120,7 +120,8 @@ namespace VoxPad
                 Assert(Decision.Evaluate(word,60,false,true,send)==Outcome.Preview && times==0,"Testmodus ohne Ausgabe");
                 Assert(Decision.Evaluate(word,60,true,false,send)==Outcome.Inactive && times==0,"Falscher Fokus ohne Ausgabe");
                 Assert(Decision.Evaluate(word,90,true,true,send)==Outcome.Weak && times==0,"Niedrige Konfidenz ohne Ausgabe");
-                Assert(Decision.Evaluate(new Heard { Stop=true },95,true,true,send)==Outcome.Stop && times==0,"Sprachstopp");
+                Assert(Decision.Evaluate(new Heard { Stop=true },95,true,true,send)==Outcome.Ignored && times==0,"Keine Sprachabschaltung im Spiel");
+                Assert(Decision.Evaluate(new Heard { Stop=true },95,false,true,send)==Outcome.Stop && times==0,"Sprachabschaltung im Testmodus");
                 Assert(Decision.Evaluate(word,60,true,true,send)==Outcome.Delivered && times==1,"Eine simulierte Ausgabe bei aktivem Ziel");
                 Assert(Marshal.SizeOf(typeof(Keyboard.Input))==(IntPtr.Size==8 ? 40 : 28),"Größe INPUT");
                 foreach (var pair in Keyboard.Keys)
@@ -131,6 +132,17 @@ namespace VoxPad
                 Assert(Keyboard.Build(52,0)[0].body.key.scan==5 && Keyboard.Build(84,0)[0].body.key.scan==0x14,"Scans 4 und T");
                 Assert(Keyboard.Build(0x26,0)[0].body.key.flags==9,"Pfeiltaste mit erweitertem Scancode");
                 Capture(ui,"Start",958,761);
+                Assert(!ui.Config.QuietSpeech,"Quiet speech is opt-in");
+                Click(ui,"QuietSpeech");
+                Assert(Settings.Read(file).QuietSpeech && ui.Config.Threshold==60,"Quiet speech saves without changing confidence");
+                Assert(GameProfile.From(ui.Config,"Test","Wow",false).QuietSpeech,"Quick start and automatic profiles inherit input sensitivity");
+                Capture(ui,"Leise",1064,781);
+                ui.Ui<ComboBox>("EngineKind").SelectedIndex=1;
+                Assert(ui.Ui<Button>("QuietSpeech").Visibility==Visibility.Collapsed,"Quiet speech hidden on Windows speech");
+                ui.Ui<ComboBox>("EngineKind").SelectedIndex=0;
+                Assert(ui.Ui<Button>("QuietSpeech").Visibility==Visibility.Visible && ui.Config.QuietSpeech,"Remember Vosk sensitivity");
+                Click(ui,"QuietSpeech");
+                Assert(!Settings.Read(file).QuietSpeech,"Return to normal sensitivity");
                 ui.ProcessWord(word);
                 ui.ProcessWord(new Heard {Command=ui.Config.Phrases()["vorwärts"],Confidence=.83f});
                 ui.ProcessWord(new Heard {Command=ui.Config.Phrases()["rechts"],Confidence=.82f});
@@ -223,7 +235,7 @@ namespace VoxPad
 
         sealed class TestTarget : Target
         {
-            public bool Active = true, ChangeWindow;
+            public bool Active = true, ChangeWindow, Closed;
             public readonly List<string> Log = new List<string>();
             public readonly HashSet<int> Down = new HashSet<int>();
             public readonly Queue<int> Accept = new Queue<int>();
@@ -234,7 +246,7 @@ namespace VoxPad
 
             internal TestTarget()
             {
-                var all=new Dictionary<string,int>(Keyboard.Keys) { {"Ctrl",0xA2},{"Shift",0xA0},{"Alt",0xA4} };
+                var all=new Dictionary<string,int>(Keyboard.Keys) { {"Win",0x5B},{"Ctrl",0xA2},{"Shift",0xA0},{"Alt",0xA4} };
                 foreach(var pair in all)
                 {
                     int scan=Scan(Keyboard.Build(pair.Value,0)[0]);
@@ -258,7 +270,7 @@ namespace VoxPad
                 return count;
             }
             internal override bool IsActive { get { return Active; } }
-            internal override bool Exists { get { return true; } }
+            internal override bool Exists { get { return !Closed; } }
             internal override Outcome SendDown(string key,out Func<bool> up)
             {
                 return fake.Press(key,0,()=>Active,out up);
@@ -288,7 +300,7 @@ namespace VoxPad
                 Dispatcher.PushFrame(frame);
                 timer.Stop();
                 string log=String.Join(",",target.Log);
-                Assert(log==(change ? "+W,-W" : "+W,+D,-W,-D,+A,-A"),"Testfenster " + (change ? "mit Fokuswechsel " : "mit Sprachstopp ") + log);
+                Assert(log==(change ? "+W,-W" : "+W,+D,-W,-D,+A,-A"),"Testfenster " + (change ? "mit Fokuswechsel " : "bis zum Streamende ") + log);
                 Assert(ui.Ui<TextBlock>("Held").Text=="–" && ui.Ui<TextBlock>("State").Text=="Mikrofon aus","Keine Taste bleibt nach dem Stopp aktiv");
             }
         }
@@ -427,6 +439,7 @@ namespace VoxPad
                     Console.WriteLine(vosk ? "Vosk" : "Windows");
                     var current=new Listener(ui.Config,vosk);
                     ui.BeginListening(current,current.Prepare);
+                    Assert(!ui.Ui<Button>("QuietSpeech").IsEnabled,"No input sensitivity change during a live session");
                     var frame=new DispatcherFrame();
                     var limit=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(50)};
                     var before=DateTime.UtcNow;
@@ -490,6 +503,7 @@ namespace VoxPad
             var inputs=ui.Ui<ComboBox>("Device");
             inputs.ItemsSource=new[]{"USB Microphone"}; inputs.SelectedIndex=0;
             Capture(ui,"English",1064,781);
+            Click(ui,"History"); Capture(ui,"History-en",1064,781); Click(ui,"HistoryBack");
             Click(ui,"Train"); Click(ui,"TrainAll");
             Assert(ui.Ui<TextBlock>("TrainBadge").Text=="12 selected","English training list");
             Capture(ui,"Training-en",1064,781);
@@ -729,6 +743,7 @@ namespace VoxPad
             using(var synth=new SpeechSynthesizer())
             {
                 synth.SelectVoiceByHints(VoiceGender.Female,VoiceAge.Adult,0,De);
+                TestFricatives(synth);
                 Click(ui,"Train");
                 var mock=new MemoryStream();
                 Action<byte[]> send=null;
@@ -840,6 +855,9 @@ namespace VoxPad
                 if (args.Contains("--live-update")) TestPublicRelease();
                 else if (args.Contains("--updates")) TestUpdates();
                 else if (args.Contains("--games")) TestGames();
+                else if (args.Contains("--spells")) TestSpells();
+                else if (args.Contains("--wow")) TestWow();
+                else if (args.Contains("--quick")) TestQuick();
                 else if (args.Contains("--input")) TestInputLoss();
                 else if (args.Contains("--backup")) TestBackup();
                 else if (args.Contains("--training")) TrainingTest();

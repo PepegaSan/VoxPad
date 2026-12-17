@@ -77,9 +77,9 @@ namespace VoxPad
         internal static readonly Dictionary<string,int> Keys = MakeKeys();
         // The last component is always one of the original key IDs. Keeping the
         // whole chord in Taste prevents older readers from sending just its base.
-        internal static string Chord(string key,bool ctrl,bool shift,bool alt)
+        internal static string Chord(string key,bool ctrl,bool shift,bool alt,bool win)
         {
-            return (ctrl?"Ctrl+":"")+(shift?"Shift+":"")+(alt?"Alt+":"")+key;
+            return (win?"Win+":"")+(ctrl?"Ctrl+":"")+(shift?"Shift+":"")+(alt?"Alt+":"")+key;
         }
         internal static string MainKey(string chord) { return chord.Substring(chord.LastIndexOf('+')+1); }
         internal static string Modifiers(string chord) { return chord.Substring(0,chord.LastIndexOf('+')+1); }
@@ -87,7 +87,7 @@ namespace VoxPad
         {
             if(String.IsNullOrEmpty(chord)) return false;
             string key=MainKey(chord);
-            return Keys.ContainsKey(key) && chord==Chord(key,chord.Contains("Ctrl+"),chord.Contains("Shift+"),chord.Contains("Alt+"));
+            return Keys.ContainsKey(key) && chord==Chord(key,chord.Contains("Ctrl+"),chord.Contains("Shift+"),chord.Contains("Alt+"),chord.Contains("Win+"));
         }
         internal static bool Reserved(string chord)
         {
@@ -161,8 +161,8 @@ namespace VoxPad
             readonly Func<int,bool> pressed;
             readonly Func<Input[],int> send;
             static readonly int size=Marshal.SizeOf(typeof(Input));
-            static readonly string[] names={"Ctrl+","Shift+","Alt+"};
-            static readonly int[] left={0xA2,0xA0,0xA4}, right={0xA3,0xA1,0xA5};
+            static readonly string[] names={"Win+","Ctrl+","Shift+","Alt+"};
+            static readonly int[] left={0x5B,0xA2,0xA0,0xA4}, right={0x5C,0xA3,0xA1,0xA5};
             string held="";
             int owners;
             Input[] modifierUps;
@@ -193,7 +193,7 @@ namespace VoxPad
                 if(!Valid(chord) || Reserved(chord)) return Outcome.Blocked;
                 string mods=Modifiers(chord);
                 int vk=Keys[MainKey(chord)];
-                if((owners>0 && mods!=held) || pressed(0x5B) || pressed(0x5C) || pressed(vk)) return Outcome.Blocked;
+                if((owners>0 && mods!=held) || pressed(vk)) return Outcome.Blocked;
                 var codes=new List<int>();
                 for(int i=0;i<names.Length;i++)
                 {

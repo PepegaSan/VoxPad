@@ -20,7 +20,7 @@ namespace VoxPad
         const string Manifest="VoxPad-v1.sha256";
         const int MaxSize=128*1024*1024, MaxFiles=4096;
         static readonly string[] rootFiles={"Befehle.xml","Commands.en.xml","language.txt","update-check.txt",
-            "Patterns.de.dat","Patterns.en.dat","Patterns.de.prefix.dat","Patterns.en.prefix.dat"};
+            "Patterns.de.dat","Patterns.en.dat","Patterns.de.prefix.dat","Patterns.en.prefix.dat","wow-auto-de.txt","wow-auto-en.txt"};
         static readonly Regex profile=new Regex(@"\AProfiles/(de|en)/([a-fA-F0-9]{32}\.xml|selected\.txt)\z");
         readonly SortedDictionary<string,byte[]> files=new SortedDictionary<string,byte[]>(StringComparer.OrdinalIgnoreCase);
         int total;
@@ -131,7 +131,7 @@ namespace VoxPad
                     {
                         string text=Encoding.UTF8.GetString(pair.Value).TrimStart('\uFEFF').Trim();
                         if(name=="language.txt") { if(text!="de" && text!="en") throw new InvalidDataException(); }
-                        else if(name=="update-check.txt") { if(text!="on" && text!="off") throw new InvalidDataException(); }
+                        else if(name=="update-check.txt" || name=="wow-auto-de.txt" || name=="wow-auto-en.txt") { if(text!="on" && text!="off") throw new InvalidDataException(); }
                         else foreach(string id in text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries))
                         {
                             Guid parsed;

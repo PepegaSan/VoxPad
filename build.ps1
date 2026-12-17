@@ -12,6 +12,13 @@ try {
     )
     $opts = @('/nologo','/codepage:65001','/optimize+','/platform:x64','/win32manifest:VoxPad.manifest','/win32icon:VoxPad.ico')
     foreach ($xaml in 'Main.xaml','Strings.de.xaml','Strings.en.xaml') { $opts += "/resource:$xaml,$xaml" }
+    foreach ($asset in 'VoxPad.toc','VoxPad.lua','Bindings.lua') {
+        $path = Join-Path 'addon\VoxPad' $asset
+        if ($asset -eq 'Bindings.lua' -and (Get-Content -LiteralPath $path -Raw).Replace("`r`n","`n") -cne "-- VoxPad 1 | Generated spell bindings`nlocal _, vp = ...`nvp.data = [==[`n]==]`n") {
+            throw 'The packaged add-on must not contain any personal bindings.'
+        }
+        $opts += "/resource:$path,Addon.$asset"
+    }
     $opts += '/resource:THIRD_PARTY_NOTICES.md,THIRD_PARTY_NOTICES.md'
     foreach ($notice in 'Apache-2.0.txt','GCC-Runtime-Exception.txt','GPL-3.0.txt','Winpthreads.txt') {
         $opts += "/resource:third-party\$notice,$notice"
@@ -38,11 +45,12 @@ try {
     & "$net\csc.exe" /nologo /codepage:65001 /optimize+ /platform:x64 /target:winexe /win32manifest:VoxPad.manifest /reference:System.Windows.Forms.dll /out:Pakete\VoxPadUpdate.exe UpdateHost.cs UpdateFiles.cs
     if ($LASTEXITCODE -ne 0) { throw 'Update helper build failed' }
     $opts += '/resource:Pakete\VoxPadUpdate.exe,VoxPadUpdate.exe'
-    $files = @('App.cs','Language.cs','Core.cs','Windows.cs','Audio.cs','Offline.cs','WordPatterns.cs','Training.cs','Profiles.cs','Backup.cs','UpdateFiles.cs','Updates.cs')
+    $files = @('App.cs','Language.cs','Core.cs','Windows.cs','Audio.cs','MicHistory.cs','Offline.cs','WordPatterns.cs','Training.cs','Profiles.cs','WowSpells.cs','SpellBook.cs','WowTransfer.cs','Backup.cs','UpdateFiles.cs','Updates.cs')
+    $files += 'WowInstall.cs','WowAuto.cs','QuickStart.cs','WowClasses.cs'
     & "$net\csc.exe" @opts /target:winexe /out:VoxPad.exe @files
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     if ($Tests) {
-        & "$net\csc.exe" @opts /target:exe /main:VoxPad.Pruefung /out:Tests.exe @files Tests.cs FeatureTests.cs BackupTests.cs
+        & "$net\csc.exe" @opts /target:exe /main:VoxPad.Pruefung /out:Tests.exe @files Tests.cs FeatureTests.cs BackupTests.cs SpellTests.cs WowTests.cs QuickTests.cs
         if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }
     }
 } finally { Pop-Location }

@@ -2,9 +2,22 @@
 
 **Offline voice commands for Windows games and apps.** Say “four” to tap **4**. Say “forward” to hold **W**, add “right” for **W + D**, then say “stop” to release both keys. You can change the words, keys and hold times.
 
+> **World of Warcraft — use at your own risk**
+>
+> VoxPad is an independent accessibility tool. The Windows app turns speech into simulated keystrokes, and the optional WoW add-on manages bindings in the game. Blizzard has not approved VoxPad. [Blizzard Customer Support](https://us.forums.blizzard.com/en/wow/t/okay-accessibility-programs-to-use-for-wow/2114504) has explained that it cannot approve third-party programs. Silence from Blizzard does not imply permission.
+>
+> Even when you use VoxPad for accessibility, we cannot guarantee that Blizzard will allow your setup. If Blizzard considers your use a violation, your account could be suspended or closed. Before using Game mode, review [Blizzard’s license agreement](https://www.blizzard.com/en-gb/legal/2c72a35c-bf1b-4ae6-99ec-80624e1b429c/blizzard-end-user-license-agreement) and the [WoW add-on policy](https://eu.forums.blizzard.com/en/wow/t/wow-user-interface-add-on-development-policy/1642).
+
 [**Download VoxPad.exe for Windows x64**](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe) · [SHA-256 checksum](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe.sha256) · [Release notes](https://github.com/PepegaSan/VoxPad/releases/latest)
 
-**New in 1.7.0** · [Save and restore all your profiles and voice training](#back-up-and-restore) in one file. VoxPad can [reconnect after an audio interruption](#microphone-interruptions) and shows why listening stopped.
+**VoxPad 1.12.1** adds optional [Quiet speech](#quiet-speech) and includes the WoW Forever add-on **1.12.0**. [WoW quick start](#wow-quick-start) covers all nine classes. You can also use VoxPad without WoW.
+
+| Download | What to do |
+| --- | --- |
+| [Windows bundle with English and German guides](https://github.com/PepegaSan/VoxPad/releases/download/v1.12.1/VoxPad-1.12.1-Windows-x64.zip) | Extract the ZIP and open **Start-EN.html**. Für die deutsche Anleitung öffne **Start-DE.html**. The bundle includes the EXE, speech models and add-on. |
+| [WoW Forever add-on only](https://github.com/PepegaSan/VoxPad/releases/download/v1.12.1/VoxPad-WoW-Forever-1.12.0.zip) | For a first manual installation, extract the **VoxPad** folder into `_forever_/Interface/AddOns/`. Use the desktop app to send your profiles. |
+
+**Already using the add-on?** Use **Update add-on** in VoxPad to keep your bindings. The manual download contains an empty `Bindings.lua`. Overwriting your existing file would clear the transferred profiles in WoW. If you already have add-on 1.12.0, you can leave it installed.
 
 ![VoxPad in English test mode with the input selector, recognition threshold, and the twelve default voice commands](docs/voxpad.png)
 
@@ -22,7 +35,7 @@ To check the download, run `Get-FileHash .\VoxPad.exe -Algorithm SHA256` in Powe
 
 Open your game first. Stop the microphone, select **Game mode**, pick the game window, start the microphone and switch to the game. Use the refresh button if the window is missing. VoxPad checks the foreground window before sending each press and releases held keys when you switch away.
 
-**Say “stop” to release all keys and keep listening.** Say “microphone off” or press **F8** to release keys and stop listening. If F8 is already assigned, check the hint below the microphone button for the available shortcut.
+**Say “stop” to release all keys and keep listening.** To switch the microphone off during a game, press **F8** or click **Stop microphone**. If F8 is already assigned, check the shortcut below the button. The phrase “microphone off” works only in test mode.
 
 In-game chat is part of the same window. Stop the microphone before typing. Speech recognition can make mistakes and has a short delay. Test your commands before relying on them. Some games restrict or ignore simulated input. Check your game's rules before using VoxPad.
 
@@ -34,7 +47,7 @@ In-game chat is part of the same window. Stop the microphone before typing. Spee
 4. Choose **New command**. For example, if you use **Shift + 4** for a healing ability, enter “heal”, choose **4** and **Tap**, then check **Shift**. Pick the binding you actually use. VoxPad does not read the game's action bar.
 5. Try it in **Test mode**. In **Game mode**, choose the game window and check the profile name. Start the microphone and switch to that exact window.
 
-**To switch characters**, create a profile called “Druid”, then choose **+ New profile** again. Keep the same EXE, name the new profile “Mage” and add your own spells. To switch, stop the microphone, select the character in **Profile** and start listening again. The selected game window stays in place. VoxPad remembers your last choice for each game and language when you next select its window. It does not detect your character.
+**To switch characters manually**, create a profile called “Druid”, then choose **+ New profile** again. Keep the same EXE, name the new profile “Mage” and add your own spells. To switch, stop the microphone, select the character in **Profile** and start listening again. The selected game window stays in place. VoxPad remembers your last choice for each game and language when you next select its window. For automatic switching inside WoW Forever, follow the instructions below.
 
 <details>
 <summary>Preview the profile editor</summary>
@@ -47,9 +60,81 @@ The app starts in **Default**. Games without a linked profile use Default. Each 
 
 Use the pencil button to rename, relink or delete a game profile. Profiles share voice training within the same language and prefix setting. A trained word is active only if it is in the current command list. The same phrase can trigger different keys for each character.
 
+## Quiet speech
+
+If you need to raise your voice, stop listening, choose Vosk and your profile, then turn on Quiet speech below the recognition threshold. Speak at your normal volume in Test mode and check for false matches during conversation or background noise. Turn it off again if needed. This setting applies to the selected profile and its voice training. The threshold controls the confidence required to accept a command. It does not adjust volume. If a filter cuts off the start of words, compare the direct microphone input in Test mode.
+
+## WoW Forever templates and hotkeys
+
+### WoW quick start
+
+1. Stop listening and open **WoW quick start** from the main screen. Choose your class from the nine buttons. Only the selected class is sent as a new profile. Click anywhere on a spell row to select it or use **Select all** for the entire class. The search keeps your selections. Use the **Voice command** column to see what to say. Some names have shorter spoken alternatives for the offline model.
+2. Leave shared controls checked to keep movement and other commands common to your WoW profiles. Choose **Review transfer**. On a new installation, select **Install add-on** and locate `_forever_/Wow.exe`. Use **Update add-on** for an earlier installation. With two or more profiles, you can also turn on **Auto-switch by character**.
+3. Check the reserved voice shortcuts for conflicts, then click **Create and send**. This creates a separate profile. You can go back or cancel before sending. **Voice only** means you do not have to assign individual keys in VoxPad or WoW. The add-on temporarily reserves the listed combinations while enabled. Your normal action bar slots stay in place.
+4. Restart WoW after the first installation or type `/reload` after changes. Outside combat, open `/voxpad`, use the arrows to select the new quick start profile and click **Enable profile**. Only learned spells in the correct form can be cast. Test your phrases in VoxPad before starting Game mode.
+
+### Assign your own keys
+
+1. Stop listening and choose the correct game profile. Open **WoW templates** and choose a class from the dropdown. This changes the list you browse. The **Profile** selector determines where changes are saved.
+2. Browse by category or search by German or English spell name. Filter for unassigned spells to see which ones still need a key. Each rank shares a single entry. Existing commands with matching names appear with their current keys.
+3. Pick a spell such as **Fire Blast**. Choose a key and optional modifiers, then save. You can shorten the spoken phrase while keeping the spell name in the overview. Unassigned spells are excluded from listening and training. Deleting a binding makes the template available again.
+4. Open **Hotkey overview** to see all commands in the selected profile, including movement, shortcuts and hold actions. Shared keys appear in orange. Choose **Copy table** to paste the visible rows into a spreadsheet. You can view the list while listening. Stop the microphone to edit it.
+5. To bind spells directly, use **Send to WoW** as described below. You can also put spells on your action bars and assign the keys manually.
+
+![Druid template filtered to Restoration spells with no assigned keys](docs/wow-templates.png)
+
+Vosk checks the local vocabulary in the spell editor. For unfamiliar names, use a short phrase or train the full name with the prefix off. If some commands are unavailable at startup, you can choose to listen for the remaining ones. Test each new command before turning on Game mode.
+
+### Class lists for WoW Forever 1.60.1
+
+Each of the nine classes has a separate template. The 487 entries include active class abilities, talent spells and selected utility commands. Availability depends on your level, talents, faction and quests. Some class skills also require a stance, a target, reagents or a pet. VoxPad sends one input for the selected spell. WoW checks whether it can be used. The lists exclude passive effects, individual ranks, crafting recipes and commands found only in a pet's spellbook.
+
+| Class and spellbook | German names | Entries | Active talents |
+| --- | --- | ---: | --- |
+| [Druid](https://wowforevertalents.com/abilities/druid/) | [Druide](https://azeroth.wiki/de/forever/zauberbuch/druide) | 58 | [Talents](https://wowforevertalents.com/druid/) |
+| [Hunter](https://wowforevertalents.com/abilities/hunter/) | [Jäger](https://azeroth.wiki/de/forever/zauberbuch/jager) | 64 | [Talents](https://wowforevertalents.com/hunter/) |
+| [Mage](https://wowforevertalents.com/abilities/mage/) | [Magier](https://azeroth.wiki/de/forever/zauberbuch/magier) | 63 | [Talents](https://wowforevertalents.com/mage/) |
+| [Paladin](https://wowforevertalents.com/abilities/paladin/) | [Paladin](https://azeroth.wiki/de/forever/zauberbuch/paladin) | 50 | [Talents](https://wowforevertalents.com/paladin/) |
+| [Priest](https://wowforevertalents.com/abilities/priest/) | [Priester](https://azeroth.wiki/de/forever/zauberbuch/priester) | 56 | [Talents](https://wowforevertalents.com/priest/) |
+| [Rogue](https://wowforevertalents.com/abilities/rogue/) | [Schurke](https://azeroth.wiki/de/forever/zauberbuch/schurke) | 40 | [Talents](https://wowforevertalents.com/rogue/) |
+| [Shaman](https://wowforevertalents.com/abilities/shaman/) | [Schamane](https://azeroth.wiki/de/forever/zauberbuch/schamane) | 54 | [Talents](https://wowforevertalents.com/shaman/) |
+| [Warlock](https://wowforevertalents.com/abilities/warlock/) | [Hexenmeister](https://azeroth.wiki/de/forever/zauberbuch/hexenmeister) | 56 | [Talents](https://wowforevertalents.com/warlock/) |
+| [Warrior](https://wowforevertalents.com/abilities/warrior/) | [Krieger](https://azeroth.wiki/de/forever/zauberbuch/krieger) | 46 | [Talents](https://wowforevertalents.com/warrior/) |
+
+For **Auto-switch by character**, select the spells you use regularly. VoxPad needs a distinct voice shortcut for each distinct command in the combined profiles. If there are too many, sending is blocked to prevent collisions. Choose fewer spells or clear **Auto-switch by character**, send the profiles and manually select the same profile in both VoxPad and the add-on. All nine complete lists can be stored this way. When two classes share a spell name, the spell editor shows its class.
+
+### Transfer profiles to WoW Forever
+
+1. Stop listening. Open your **Wow.exe** profile, then **Hotkey overview → Send to WoW**. Use **Install add-on** and select the game's Wow.exe in the _forever_ folder. Confirm the destination. The EXE includes the readable Lua source and an empty binding file. **Update add-on** keeps existing assignments and rejects modified source files.
+2. **Manual mode** sends one profile. Select the same one in VoxPad and in WoW. **Auto-switch by character** sends all WoW spell profiles in the current language together. Each needs at least one linked spell. Check every shortcut and any skipped commands in the preview. Click **Send profiles**.
+3. Restart WoW once after installation. After editing a profile, send it again and type /reload in game. Review the keys and approve once per character outside combat. Use /voxpad to see the preview, /voxpad next to cycle profiles, /voxpad on to confirm the visible preview and /voxpad off to restore the previous bindings.
+4. Choose the active WoW window in Game mode. Auto mode uses the selected profile's microphone, threshold, prefix and speech engine. It listens for the combined vocabulary. WoW selects the approved character profile. Only the add-on knows which profile is active. The app receives no game data and does not capture the screen. The desktop selection is still used for editing, training and Test mode. To return to manual mode, clear the checkbox and send the profiles again.
+
+In auto mode the add-on reserves the extra voice shortcuts for the entire group and blocks the ones that belong to other profiles. The same phrase can select different spells on different characters. Aliases for the same action must agree. Non-spell commands such as movement pass through directly when their phrase, key and duration match across all profiles. Character-specific number taps can invoke normal WoW action bar slots only. Other unmatched general commands are listed as inactive. Stop listening when logging out, at character selection, before typing into chat, or while the add-on is inactive. Restart listening only after checking the active profile. Keep the extra shortcuts free of conflicting software or bindings.
+
+The exported Bindings.lua includes profile IDs, display names, spell names, keys and form restrictions. Treat it as personal. Share only clean packages.
+
+The add-on uses the character's spellbook and WoW's [temporary binding API](https://warcraft.wiki.gg/wiki/API%3ASetOverrideBinding). It does not write to BindPad, move action bar slots or permanently change WoW's keyboard settings. An active override also affects manual keyboard use. Unlearned spells and disallowed forms consume their assigned key without casting an unrelated action. Check the preview for conflicts with movement, menus and other add-ons. Other add-ons that override the same shortcut can interfere.
+
+When multiple spells share a key, assign non-overlapping forms. For example, assign Wrath, Claw and Maul to 1 in caster, cat and bear forms. WoW uses a [secure attribute driver](https://warcraft.wiki.gg/wiki/SecureStateDriver) to select the spell for a physical press. Each spoken command sends **one** separate shortcut shown under **Voice key** so only that spell can be triggered. Reserve those shortcuts for VoxPad. If you have not enabled the correct add-on profile, WoW may interpret these keys as normal keyboard input. VoxPad cannot read the active character or verify in-game approval. Check the active profile in WoW before starting Game mode. Test mode displays the assigned physical key.
+
+Use tap actions for linked spells. Windows-key combinations, Esc, Tab and Enter are excluded from spell transfer. Voice training and movement stay in VoxPad. In manual mode a number command still presses the corresponding physical key. You can link a command to a spell in the editor. The add-on receives no live speech or game data from another process.
+
+### Show the last spell and its cooldown
+
+With an approved profile active, type **/voxpad last** or turn on **Last spell** in **/voxpad**. The optional icon starts off. It shows the last successful spell from your character's spellbook, whether cast by voice or by hand. A new successful cast replaces the previous icon. Failed casts, other players' spells and identities WoW keeps private are ignored.
+
+The game renders its own cooldown or recharge timer. There is no countdown for the global cooldown alone. When the number disappears, other restrictions such as mana, range or form may still apply. The indicator never casts, suggests a next spell, or changes your action bars.
+
+Drag outside combat and hover to see the spell tooltip and assigned key. **/voxpad size** cycles through four sizes. **/voxpad reset** restores the starting size and position. **/voxpad hide** hides only the icon. The settings are saved per character. Stop the microphone before typing chat commands.
+
+If you also want a physical hotkey, choose it once in the VoxPad editor and transfer the changes. No second assignment in the WoW menu is needed. The transfer preview shows the separate shortcuts used by auto mode to distinguish characters and forms.
+
 ## Keyboard shortcuts
 
-Choose a single key and add any combination of **Shift**, **Ctrl** and **Alt**. The editor previews the resulting shortcut before you save. In German, Ctrl is labeled **Strg**. For the German command “Verjüngung”, select **4**, **Tippen** and **Shift** to send **Shift + 4**.
+Choose a single key and add any combination of **Shift**, **Ctrl**, **Alt** and **Windows**. The editor previews the resulting shortcut before you save. In German, Ctrl is labeled **Strg**. For the German command “Verjüngung”, select **4**, **Tippen** and **Shift** to send **Shift + 4**.
+
+Select **Windows** to include the left Windows key, shown as **Win** in the preview. Windows may handle these shortcuts even while your game is active. Check your binding in **Test mode** first. No keys are sent in that mode.
 
 ![Setting up the voice command heal to tap Shift and 4 together](docs/keyboard-shortcut.png)
 
@@ -68,13 +153,15 @@ VoxPad skips new presses while you are holding Shift, Ctrl, Alt or a Windows key
 | map | Karte | Tap M |
 | jump | Springen | Tap Space |
 | stop | Stopp | Release all held keys |
-| microphone off | Mikrofon aus | Release all keys and stop listening |
+| microphone off | Mikrofon aus | Stop listening in test mode only. Ignored in game mode. |
 
 You can combine perpendicular directions. If W and D are held, say “right” again to release D and keep W down. Opposite directions replace each other.
 
 VoxPad can process up to six identical commands spoken together. “Four four” taps 4 twice. If D is free, “right right” presses and releases it. A focus change cancels pending repeats. A short pause between commands helps the recognizer separate them.
 
 With the prefix off, try **“number four”**, **“number five”** or **“move right”**. German examples include **“Nummer vier”**, **“Nummer fünf”**, **“Nummer sechs”** and **“nach rechts”**. These alternatives only work for commands already in your list. Custom phrases take priority.
+
+Vosk can recognize a German compound such as **“Frostblitz”** even when the dictionary contains only its individual parts. Say it normally. Both parts must be heard together for the combined spelling. An explicit two-word command takes priority. To use both “vier” and “Frostblitz” for 4, add both phrases to the same profile.
 
 ## Customize your controls
 
@@ -84,7 +171,7 @@ Stop the microphone to edit a row or choose **New command**. Spell out numbers. 
 - **Hold** keeps the key down until you repeat the command, say “stop” or leave the target window.
 - **Timed** actions last from 0.5 to 30 seconds. For example, assign “short walk” to W for 3 seconds.
 
-Enable **Require “key” before commands** to say “key four” instead of “four”. In German the prefix is “Taste”. Both stop commands work without the prefix.
+Enable **Require “key” before commands** to say “key four” instead of “four”. In German the prefix is “Taste”. Say “stop” without the prefix. In test mode, “microphone off” also works without the prefix.
 
 ## Train your own pronunciation
 
@@ -103,6 +190,8 @@ Enable **Require “key” before commands** to say “key four” instead of �
 6. To clear all rounds for a command, select it in **Voice training**, click **Delete patterns** and confirm. This clears that word's examples across profiles using the same language and prefix setting. Other commands and key bindings stay in place.
 
 Patterns help Vosk compare short sounds. The message under the level meter tells you when a pattern has helped. Similar words or a missing initial sound can still lead to a missed or mistaken command. The confidence threshold still applies. The Windows engine does not use this training. Languages and prefix modes have separate patterns. With the prefix enabled, say the whole phrase including “key” or “Taste”.
+
+For German single words starting with F or V, Vosk can use a second comparison when the beginning sounds different. It checks two examples from the same training round and keeps the end of the word intact. Existing saved patterns work without retraining. A completely missing sound can still be hard to distinguish from similar words.
 
 VoxPad compares each round separately and looks for two close matches within the same round. Training a second phrase on the same key keeps the two phrases separate. More examples can help with variations in pronunciation. Accuracy can still vary, especially with background noise.
 
@@ -127,9 +216,11 @@ Keep the ZIP private. It is unencrypted and can contain personal voice features,
 
 Test and game modes have no inactivity timer. A quiet audio stream keeps listening active. Losing focus releases the keys and waits for the selected window. Closing the selected game window stops listening.
 
-If the input stops delivering audio buffers for 2.5 seconds or the audio connection breaks, VoxPad releases its keys, discards pending repeats and makes up to three reconnect attempts. It looks for a unique match for the original input name and never falls back to another microphone. Say a fresh command after the connection returns.
+If the input stops delivering audio buffers for 2.5 seconds or the audio connection breaks, VoxPad releases all keys and cancels pending repeats. It retries after delays of one, two and three seconds. Test mode stops after three failed attempts. Game mode keeps checking every 15 seconds while the selected game window exists. VoxPad reconnects only when exactly one input matches the original name. Once audio data arrives, say a fresh command.
 
-Use the stop button or **F8** to cancel recovery. A deliberate stop, an engine error or closing the game does not trigger a restart. The time and reason for a stop appear under the microphone meter. Voice training has its own one-minute timeout without an accepted example.
+Use **Stop microphone** or **F8** to cancel recovery. A deliberate stop, a speech engine error or closing the game ends the session. Voice training has its own one-minute timeout without an accepted example.
+
+Open **History** below the microphone button to see recent starts, stops, interruptions and recoveries. VoxPad keeps the last 32 timestamps and event types in `mic-history.txt` in the local data folder. It excludes this history from backups. Use **Clear history** to erase the entries.
 
 ## Troubleshooting
 
@@ -147,7 +238,7 @@ Use the stop button or **F8** to cancel recovery. A deliberate stop, an engine e
 
 **Upgrading from 1.4 or earlier** — Close VoxPad and replace your EXE once with the [latest download](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe). Version 1.5.0 introduced the built-in updater.
 
-Existing single-key bindings and training continue to work in 1.6. Older versions cannot open profiles containing shortcuts. Keep a copy of your settings if you plan to downgrade.
+**Upgrading from 1.5 or later** — Stop listening and open **Updates**. The app keeps your profiles, key bindings and voice training. If you use WoW, install or update the add-on separately in the transfer preview. From 1.7 onward, you can use **Backup → Save everything** before updating.
 
 At startup, VoxPad checks the [latest stable GitHub release](https://github.com/PepegaSan/VoxPad/releases/latest) in the background. A newer version appears at the top of the window. To check manually or switch off startup checks, stop the microphone and open **Updates**. Speech recognition still works without an internet connection.
 
@@ -189,6 +280,9 @@ Push-Location test-output
 ..\Tests.exe --backup
 ..\Tests.exe --input
 ..\Tests.exe --games
+..\Tests.exe --spells
+..\Tests.exe --wow
+..\Tests.exe --quick
 ..\Tests.exe --english
 ..\Tests.exe --vosk
 ..\Tests.exe --training
@@ -197,7 +291,7 @@ Push-Location test-output
 Pop-Location
 ```
 
-These checks use synthetic audio and simulated key events. They do not activate the microphone or type into another program. Audio tests require installed Windows desktop voices. The last two checks also require Windows speech recognition for the languages under test.
+These checks use synthetic audio and simulated key events. They do not activate the microphone or type into another program. Audio tests require installed Windows desktop voices. The last two checks also require Windows speech recognition for the languages under test. After running the WoW and quick start tests, run `lua5.1 tests/WowAddon.lua addon/VoxPad/VoxPad.lua test-output/TestWowData.lua test-output/TestWowAuto.lua test-output/TestWowQuick.lua test-output/QuickAll-de.lua test-output/Classes-de.lua test-output/Nine-de.lua test-output/Classes-en.lua test-output/Nine-en.lua` from the repository root to exercise the add-on against simulated WoW services.
 
 An optional network test, `..\Tests.exe --live-update`, downloads and verifies the latest public release in a temporary directory. It does not install or run the downloaded EXE.
 

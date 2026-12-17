@@ -19,7 +19,7 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("VoxPad")]
 [assembly: AssemblyDescription("Offline voice commands for the keyboard")]
 [assembly: AssemblyProduct("VoxPad")]
-[assembly: AssemblyVersion("1.7.0.0")]
+[assembly: AssemblyVersion("1.12.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace VoxPad
@@ -31,6 +31,7 @@ namespace VoxPad
         internal Settings Config;
         readonly DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(20) };
         readonly HeldKeys keys = new HeldKeys();
+        readonly MicHistory history;
         readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         long nextLevel;
         readonly Dictionary<Binding,Button> rows = new Dictionary<Binding,Button>();
@@ -107,6 +108,7 @@ namespace VoxPad
         {
             defaultFile=file=path;
             dataDir=Path.GetDirectoryName(path);
+            history=new MicHistory(dataDir);
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"))
                 View = (Window)XamlReader.Load(stream);
             View.Resources.MergedDictionaries.Add(L.Resources());
@@ -145,6 +147,7 @@ namespace VoxPad
             {
                 if(Running || refreshing) return;
                 Config.WindowsEngine=Backend.SelectedIndex==1;
+                ShowQuietSetting();
                 Persist(); ResetPreview();
             };
             Devices.SelectionChanged+=delegate
@@ -163,7 +166,7 @@ namespace VoxPad
             }
             KeyList.ItemsSource = Keyboard.Keys.Keys.Select(L.Key).ToList();
             KeyList.SelectionChanged+=delegate { UpdateChord(); };
-            foreach(string name in new[]{"ModShift","ModCtrl","ModAlt"})
+            foreach(string name in new[]{"ModShift","ModCtrl","ModAlt","ModWin"})
             {
                 var modifier=Ui<CheckBox>(name);
                 modifier.Checked+=delegate { UpdateChord(); };
@@ -189,6 +192,16 @@ namespace VoxPad
             threshold.LostMouseCapture += delegate { Persist(); };
             Click("Test", delegate { SetMode(false); });
             Click("Game", delegate { SetMode(true); });
+            Click("QuietSpeech",delegate
+            {
+                if(Running || Config.WindowsEngine) return;
+                Config.QuietSpeech=!Config.QuietSpeech;
+                Persist(); ShowQuietSetting();
+                Status(Config.QuietSpeech ?
+                    L.T("Leise Sprache an. Teste in normaler Lautstärke und achte auf Fehlbefehle.",
+                        "Quiet speech on. Speak normally in Test mode and check for false matches.") :
+                    L.T("Normale Mikrofonempfindlichkeit in VoxPad.","Standard input sensitivity in VoxPad."),soft);
+            });
             Click("Prefix", delegate
             {
                 if (Running) return;
@@ -202,9 +215,13 @@ namespace VoxPad
                 if(!Running && game && !refreshing) MatchSelectedWindow();
                 if (!Running) ResetPreview();
             };
-            Click("Start", delegate { if (Running) Stop(L.T("Manuell gestoppt","Stopped manually")); else Start(); });
+            Click("Start", delegate { if (Running) Stop(MicEvent.Manual); else Start(); });
+            SetupHistory();
             SetupTraining();
             SetupProfiles();
+            SetupBook();
+            SetupQuick();
+            SetupTransfer();
             SetupUpdates(autoUpdate);
             SetupBackup();
             Click("New", delegate { Edit(null); });
@@ -296,7 +313,7 @@ namespace VoxPad
             catch (Exception ex)
             {
                 loadFailed = true;
-                Stop();
+                Stop(MicEvent.SettingsError);
                 MessageBox.Show(View, L.T("Die Änderungen gelten nur für diese Sitzung. Speichern war nicht möglich.\n\n","Could not save your changes. They will only apply to this session.\n\n") + ex.Message, "VoxPad");
             }
         }
@@ -310,6 +327,7 @@ namespace VoxPad
             Btn("Test").Background = !game ? selected : Brushes.Transparent;
             Btn("Test").Foreground = !game ? pale : soft;
             Show("TestHint", !game); Show("TargetBox",game);
+            UpdateStopHint(false);
             if (game) RefreshTargets();
             ResetPreview();
         }
@@ -333,7 +351,7 @@ namespace VoxPad
             {
                 Text("LastWord").Text="–"; Text("LastWord").ToolTip=null; Text("LastKey").Text="–";
                 Text("Confidence").Text=""; Text("ResultLabel").Text=L.T("LEERES PROFIL","EMPTY PROFILE");
-                Status(L.T("Lege mit „Neuer Befehl“ die erste Taste fest.","Choose “New command” to assign your first key."),soft);
+                Status(L.T("Wähle „WoW-Vorlagen“ oder „Neuer Befehl“.","Choose “WoW templates” or “New command”."),soft);
                 return;
             }
             var example = Config.Commands.FirstOrDefault(b => b.Word == L.T("vier","four")) ?? Config.Commands[0];
@@ -347,7 +365,7 @@ namespace VoxPad
             Text("LastWord").Text = L.Quote(b.Phrase(Config.Prefix));
             Text("LastWord").ToolTip = b.Phrase(Config.Prefix);
             Text("LastWord").FontSize = b.Phrase(Config.Prefix).Length > 11 || b.Key.Contains("+") ? 18 : 24;
-            Text("LastKey").Text = L.Key(b.Key);
+            Text("LastKey").Text = b.DisplayKey;
             Text("ResultLabel").Text = confidence.HasValue ? L.T("ZULETZT ERKANNT","LAST MATCH") : L.T("VORSCHAU","PREVIEW");
             Text("Confidence").Text = confidence.HasValue ? Math.Round(confidence.Value*100)+" %" : "";
             Text("Confidence").Foreground = confidence.HasValue && Math.Round(confidence.Value*100)<Config.Threshold ? warn : soft;
@@ -355,8 +373,20 @@ namespace VoxPad
 
         void Status(string message, Brush tone) { Text("Result").Text = message; Text("Result").Foreground = tone; }
 
+        void ShowQuietSetting()
+        {
+            Show("QuietSpeech",!Config.WindowsEngine);
+            Ui<Border>("QuietTrack").Background=Config.QuietSpeech ? green : ColorOf("#455165");
+            Ui<Ellipse>("QuietKnob").HorizontalAlignment=Config.QuietSpeech ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            Ui<Ellipse>("QuietKnob").Fill=Config.QuietSpeech ? dark : Brushes.White;
+            System.Windows.Automation.AutomationProperties.SetName(Btn("QuietSpeech"),
+                L.T("Leise Sprache","Quiet speech")+(Config.QuietSpeech ? L.T(" an"," on") : L.T(" aus"," off")));
+        }
+
         void RefreshRows()
         {
+            ShowQuietSetting();
+            ShowWowMode();
             var list = Ui<StackPanel>("Rows");
             list.Children.Clear(); rows.Clear();
             Text("Count").Text = Config.Commands.Count.ToString();
@@ -366,16 +396,17 @@ namespace VoxPad
             Ui<Border>("Track").Background = Config.Prefix ? green : ColorOf("#455165");
             Ui<Ellipse>("Knob").HorizontalAlignment = Config.Prefix ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             Ui<Ellipse>("Knob").Fill = Config.Prefix ? dark : Brushes.White;
-            var keyWidth=new GridLength(Math.Min(208,Math.Max(112,Config.Commands.Select(b=>L.Key(b.Key).Length*7+40).DefaultIfEmpty(0).Max())));
+            var keyWidth=new GridLength(Math.Min(208,Math.Max(112,Config.Commands.Select(b=>b.DisplayKey.Length*7+40).DefaultIfEmpty(0).Max())));
             Ui<ColumnDefinition>("KeyColumn").Width=keyWidth;
             foreach (var b in Config.Commands)
             {
                 string aliases=Config.Prefix ? "" : String.Join(" / ",Settings.Alternatives(b.Word).Where(a=>!Config.Commands.Any(x=>String.Equals(x.Word,a,StringComparison.OrdinalIgnoreCase))));
                 var row = new Button { Height=44, Padding=new Thickness(0), Background=Brushes.Transparent,
                     HorizontalContentAlignment=HorizontalAlignment.Stretch, VerticalContentAlignment=VerticalAlignment.Stretch,
-                    FontWeight=FontWeights.Normal, ToolTip=L.T("Bearbeiten · ","Edit · ")+b.Phrase(Config.Prefix)+"   →   "+L.Key(b.Key)
+                    FontWeight=FontWeights.Normal, ToolTip=L.T("Bearbeiten · ","Edit · ")+b.Phrase(Config.Prefix)+"   →   "+b.DisplayKey
                         +(aliases=="" ? "" : L.T("\nAuch möglich · ","\nAlso works · ")+aliases) };
                 var grid = new Grid { Margin=new Thickness(13,0,9,0) };
+                System.Windows.Automation.AutomationProperties.SetName(row,b.Phrase(Config.Prefix)+", "+b.DisplayKey+", "+b.ActionName);
                 grid.ColumnDefinitions.Add(new ColumnDefinition());
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width=keyWidth });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(120) });
@@ -386,7 +417,7 @@ namespace VoxPad
                 grid.Children.Add(arrow);
                 var cap = new Border { Style=(Style)View.FindResource("Cap"), MaxWidth=keyWidth.Value-10,
                     Child=new Viewbox { StretchDirection=StretchDirection.DownOnly, HorizontalAlignment=HorizontalAlignment.Center, Child=new TextBlock {
-                    Text=L.Key(b.Key), FontWeight=FontWeights.SemiBold, FontSize=14, HorizontalAlignment=HorizontalAlignment.Center,
+                    Text=b.DisplayKey, FontWeight=FontWeights.SemiBold, FontSize=14, HorizontalAlignment=HorizontalAlignment.Center,
                     Foreground=pale, VerticalAlignment=VerticalAlignment.Center } } };
                 Grid.SetColumn(cap,1); grid.Children.Add(cap);
                 var action = new TextBlock { Text=b.ActionName, Foreground=b.Duration==0 ? soft : green, VerticalAlignment=VerticalAlignment.Center, FontSize=14 };
@@ -408,52 +439,92 @@ namespace VoxPad
 
         void Dialog(bool help)
         {
-            Ui<Grid>("Page").IsEnabled = false;
-            Show("Overlay",true); Show("HelpPanel",help); Show("EditPanel",!help); Show("TrainPanel",false);
+            OpenPanel(help?"HelpPanel":"EditPanel");
             if (help) Btn("GotIt").Focus();
         }
         void CloseDialog()
         {
             if(backupBusy) return;
-            pendingBackup=null; Show("BackupPanel",false);
+            if(pendingWow!=null) {BackToBook();return;}
+            editingSpell=null;
+            if(returnToBook)
+            {
+                returnToBook=false; editing=null;
+                OpenPanel("BookPanel"); RenderBook(true);
+                return;
+            }
+            Show("BookPanel",false); Show("QuickPanel",false); Show("SendPanel",false);
+            pendingBackup=null; Show("BackupPanel",false); Show("HistoryPanel",false);
             EndTraining(); pendingPatterns=null; captureFactory=null; storedPatterns=null;
             Show("ProfilePanel",false); Show("UpdatePanel",false);
             Show("TrainPanel",false); Show("Overlay",false);
             Ui<Grid>("Page").IsEnabled = true; editing = null; Btn("Start").Focus();
         }
-        void Edit(Binding b)
+        void Edit(Binding b,WowSpell spell=null)
         {
             if (Running) return;
             editing = b; deleting = false;
-            Text("EditTitle").Text = b == null ? L.T("Neuer Befehl","New command") : L.T("Befehl bearbeiten","Edit command");
-            Text("EditHint").Text = Config.Prefix ? L.T("„Taste“ wird beim Sprechen vorangestellt.","Start each spoken command with “key”.") : L.T("Schreib Zahlen als Wort, z. B. „vier“.","Spell out numbers, such as “four”.");
+            editingSpell=spell ?? (WowTransfer.ForWow(Config) ? WowSpell.Match(b) : (b==null ? null : b.Spell));
+            SpellEditor(b);
+            Text("EditTitle").Text = editingSpell!=null ? editingSpell.Name : b == null ? L.T("Neuer Befehl","New command") : L.T("Befehl bearbeiten","Edit command");
+            Text("EditInfo").SetResourceReference(TextBlock.TextProperty,editingSpell!=null ? "Ui.EditSpell" : "Ui.EditInfo");
+            Show("EditProfileName",editingSpell!=null);
+            Text("EditProfileName").Text=L.T("Profil  ·  ","Profile  ·  ")+ProfileList.SelectedItem;
             Text("Error").Text = "";
             Btn("Remove").Content = L.T("Löschen","Delete");
             Show("Remove", b != null && (Config.IsGameProfile || Config.Commands.Count > 1));
-            Input.Text = b == null ? "" : b.Word;
+            Input.Text = b!=null ? b.Word : spell!=null ? spell.Word : "";
+            EditWordHint();
             string key=b==null ? "1" : b.Key;
-            KeyList.SelectedItem=L.Key(Keyboard.MainKey(key));
+            KeyList.SelectedItem=b==null && spell!=null ? null : L.Key(Keyboard.MainKey(key));
             Ui<CheckBox>("ModCtrl").IsChecked=key.Contains("Ctrl+");
             Ui<CheckBox>("ModShift").IsChecked=key.Contains("Shift+");
             Ui<CheckBox>("ModAlt").IsChecked=key.Contains("Alt+");
+            Ui<CheckBox>("ModWin").IsChecked=key.Contains("Win+");
             UpdateChord();
             ActionList.SelectedItem = Binding.Actions[b == null ? 0 : b.Duration];
             Dialog(false);
-            Input.Focus(); Input.SelectAll();
+            if(spell!=null) KeyList.Focus();
+            else {Input.Focus(); Input.SelectAll();}
         }
         string SelectedChord()
         {
             return Keyboard.Chord(L.KeyId(KeyList.SelectedItem as string ?? ""),
-                Ui<CheckBox>("ModCtrl").IsChecked==true,Ui<CheckBox>("ModShift").IsChecked==true,Ui<CheckBox>("ModAlt").IsChecked==true);
+                Ui<CheckBox>("ModCtrl").IsChecked==true,Ui<CheckBox>("ModShift").IsChecked==true,
+                Ui<CheckBox>("ModAlt").IsChecked==true,Ui<CheckBox>("ModWin").IsChecked==true);
         }
         void UpdateChord()
         {
-            Text("ChordPreview").Text=KeyList.SelectedIndex<0 ? "" : L.Key(SelectedChord());
+            bool empty=KeyList.SelectedIndex<0;
+            Show("KeyEmpty",empty);
+            string chord=empty ? "" : SelectedChord();
+            Text("ChordPreview").Text=empty ? "" : L.Key(chord);
+            var other=Config.Commands.Where(b=>b!=editing && b.Key==chord).ToList();
+            Show("KeyUsed",other.Count>0);
+            Text("KeyUsed").Text=other.Count==0 ? "" : L.Key(chord)+L.T(" ist auch belegt mit "," is also used by ")+
+                L.Quote(other[0].Phrase(Config.Prefix))+(other.Count>1?"  (+"+(other.Count-1)+")":"");
         }
         void Save()
         {
             var duration = Binding.Actions.First(x=>x.Value==(string)ActionList.SelectedItem).Key;
-            var cmd = new Binding(Binding.Clean(Input.Text), SelectedChord(), duration);
+            var cmd = new Binding(Binding.Clean(Input.Text), SelectedChord(), duration) {Spell=editingSpell};
+            if(WowTransfer.ForWow(Config))
+            {
+                if(editingSpell!=null && editingSpell.Druid && FormPick.SelectedIndex>=0)
+                    cmd.WowForm=WowForms.Codes[FormPick.SelectedIndex];
+                cmd.KeyOnly=SpellPick.SelectedIndex==1;
+                if(SpellPick.SelectedIndex==0 && (editing==null || editing.Word!=cmd.Word || editing.KeyOnly || editing.Spell!=null))
+                {
+                    cmd.Spell=WowSpell.MatchNew(cmd.Word,KnownClass());
+                    if(cmd.Spell==null && WowSpell.All.Any(s=>s.Named(cmd.Word)))
+                    {
+                        Text("Error").Text=L.T("Mehrere Klassen nutzen diesen Namen. Wähle den Zauber mit Klasse oder „Nur Taste“.",
+                            "Several classes use that name. Choose a spell with its class or select Key only.");
+                        return;
+                    }
+                }
+                cmd.VoiceOnly=editing!=null && editing.VoiceOnly && editing.Key==cmd.Key && cmd.Duration==0 && editingSpell!=null;
+            }
             string error = Config.Check(cmd, editing);
             if (error != null) { Text("Error").Text = error; return; }
             if (editing == null) Config.Commands.Add(cmd);
@@ -471,24 +542,26 @@ namespace VoxPad
         void OnKey(object obj, KeyEventArgs e)
         {
             if(e.Key==Key.F8 && trainingInput!=null) { e.Handled=true; CloseDialog(); return; }
-            if (e.Key==Key.F8 && Running) { e.Handled = true; Stop("F8"); return; }
-            if (!Ui<Grid>("Overlay").IsVisible || KeyList.IsDropDownOpen || ActionList.IsDropDownOpen || Ui<ComboBox>("ProfileWindow").IsDropDownOpen) return;
+            if (e.Key==Key.F8 && Running) { e.Handled = true; Stop(MicEvent.Hotkey); return; }
+            if (!Ui<Grid>("Overlay").IsVisible || KeyList.IsDropDownOpen || ActionList.IsDropDownOpen || Ui<ComboBox>("ProfileWindow").IsDropDownOpen ||
+                BookProfile.IsDropDownOpen || BookGroup.IsDropDownOpen || BookFilter.IsDropDownOpen || SpellPick.IsDropDownOpen || FormPick.IsDropDownOpen) return;
             if(e.Key==Key.Escape && Ui<Border>("UpdatePanel").IsVisible) { e.Handled=true; CloseUpdates(); return; }
             if (e.Key==Key.Escape) { e.Handled = true; CloseDialog(); }
             else if (e.Key==Key.Enter && Input.IsKeyboardFocusWithin) { e.Handled = true; Save(); }
         }
-        IntPtr Hotkey(IntPtr hwnd, int msg, IntPtr id, IntPtr more, ref bool handled)
+        internal IntPtr Hotkey(IntPtr hwnd, int msg, IntPtr id, IntPtr more, ref bool handled)
         {
             if (msg==0x312 && id.ToInt32()==Keyboard.HotkeyId && Running)
             {
                 handled = true;
-                Stop(alternate ? L.T("Strg + F8","Ctrl + F8") : "F8");
+                Stop(alternate ? MicEvent.CtrlHotkey : MicEvent.Hotkey);
             }
             return IntPtr.Zero;
         }
 
         void SetControls(bool on)
         {
+            Btn("Book").IsEnabled=Btn("Quick").IsEnabled=Btn("QuietSpeech").IsEnabled=!on;
             foreach (var name in new[] {"Game","Test","Prefix","Reload","Windows","Help","Device","EngineKind","RefreshDevices","Locale","Train","ProfileList","ProfileNew","Updates","BackupMenu"})
                 Ui<UIElement>(name).IsEnabled = !on;
             Btn("ProfileEdit").IsEnabled=!on && Config.IsGameProfile;
@@ -502,21 +575,33 @@ namespace VoxPad
             Btn("Start").Background = on ? ColorOf("#FFD0C3") : green;
             Text("StartIcon").Text = on ? "\uE71A" : "\uE720";
             Text("StartText").Text = on ? L.T("Mikrofon stoppen","Stop microphone") : L.T("Mikrofon starten","Start microphone");
-            Text("StopHint").Text = on && !registered ? L.T("F8 belegt · Stopp mit „Mikrofon aus“","F8 in use · Say “microphone off”") : L.T("Stopp mit ","Stop with ") + (on && alternate ? L.T("Strg + F8","Ctrl + F8") : "F8") + L.T(" oder „Mikrofon aus“"," or “microphone off”");
-            Text("StopHint").Foreground = on && !registered ? warn : soft;
+            System.Windows.Automation.AutomationProperties.SetName(Btn("Start"),Text("StartText").Text);
+            UpdateStopHint(on);
             State();
+        }
+
+        void UpdateStopHint(bool on)
+        {
+            string key=on && alternate && registered ? L.T("Strg + F8","Ctrl + F8") : "F8";
+            if(game)
+                Text("StopHint").Text=L.T("Mikrofon aus mit ","Stop microphone with ")+key+L.T(" oder per Klick"," or click");
+            else
+                Text("StopHint").Text = on && !registered ? L.T("F8 belegt · Stopp mit „Mikrofon aus“","F8 in use · Say “microphone off”") :
+                    L.T("Stopp mit ","Stop with ")+key+L.T(" oder „Mikrofon aus“"," or “microphone off”");
+            Text("StopHint").Foreground = on && !registered ? warn : soft;
         }
 
         void State()
         {
             bool idle = Running && game && (target == null || !target.IsActive);
-            var brush = !Running ? soft : idle || reconnecting ? warn : green;
-            var state = !Running ? L.T("Mikrofon aus","Microphone off") : reconnecting ? L.T("Verbinde erneut …","Reconnecting …") :
+            var brush = !Running ? soft : idle || reconnecting || awaitingAudio ? warn : green;
+            var state = !Running ? L.T("Mikrofon aus","Microphone off") : reconnecting || awaitingAudio ? L.T("Verbinde erneut …","Reconnecting …") :
                 idle ? L.T("Warte auf Spielfenster","Waiting for game") : game ? L.T("Spielmodus aktiv","Game mode active") : L.T("Testmodus aktiv","Test mode active");
             if (Text("State").Text == state) return;
             Text("State").Text = state;
             Text("State").Foreground = brush;
             Ui<Ellipse>("StateLed").Fill = brush;
+            RefreshHistoryState();
         }
 
         void Start()
@@ -531,15 +616,21 @@ namespace VoxPad
             {
                 RefreshTargets(); Status(L.T("Bitte wähle ein geöffnetes Spielfenster.","Choose an open game window."),warn); return;
             }
+            try {PrepareListening(game);}
+            catch(Exception e)
+            {
+                Status(L.T("Prüfe die WoW-Übertragung.","Check the WoW transfer."),warn);
+                MessageBox.Show(View,e.Message,"VoxPad",MessageBoxButton.OK,MessageBoxImage.Warning);
+                return;
+            }
             try
             {
                 var patterns=ReadPatterns();
-                var current = new Listener(Config,!Config.WindowsEngine,patterns);
-                if(!String.IsNullOrEmpty(current.Missing))
+                var current = new Listener(ListeningConfig,!Config.WindowsEngine,patterns);
+                if(current.Missing.Length!=0 && !AcceptPartialProfile(current))
                 {
-                    string words=current.Missing;
                     current.Dispose();
-                    MessageBox.Show(View,L.T("Diese Befehle fehlen im Vosk-Modell. Nutze das Stimmtraining ohne Vorsatz, wähle andere Wörter oder wechsle zur Windows-Erkennung.\n\n","Vosk does not know these commands. Try voice training with the prefix off, change the commands or select Windows speech recognition.\n\n")+words,"VoxPad");
+                    autoSession=null;
                     return;
                 }
                 registered = Native.RegisterHotKey(handle, Keyboard.HotkeyId, 0x4000, 0x77);
@@ -556,14 +647,29 @@ namespace VoxPad
             }
             catch (Exception ex)
             {
-                Stop();
+                Stop(MicEvent.StartError);
                 Status(L.T("Start fehlgeschlagen. Prüfe Eingang und Erkennung.","Could not start. Check the input and engine."),warn);
                 MessageBox.Show(View, L.T("Die Erkennung konnte nicht starten. Prüfe das ausgewählte Mikrofon oder wechsle die Erkennung.\n\n","Could not start speech recognition. Check your microphone or try another engine.\n\n")+ex.GetBaseException().Message, "VoxPad", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
 
+        bool AcceptPartialProfile(Listener current)
+        {
+            int available=ListeningConfig.Commands.Count(current.CanHear);
+            string[] words=current.Missing.Split(new[]{", "},StringSplitOptions.RemoveEmptyEntries);
+            string summary=String.Join(", ",words.Take(10))+(words.Length>10?" … (+"+(words.Length-10)+")":"");
+            string message=L.T("Diese Befehle kennt Vosk noch nicht.\n\n","Vosk cannot recognize these commands yet.\n\n")+summary+
+                L.T("\n\nTrainiere die Wörter ohne „Taste“ davor oder wähle kürzere Sprachbefehle.",
+                    "\n\nTrain these words with the prefix off or choose shorter voice commands.");
+            if(available==0) {MessageBox.Show(View,message,"VoxPad");return false;}
+            message+=L.T("\n\nMit den verfügbaren Befehlen starten? ","\n\nStart with the available commands? ")+
+                "("+available+"/"+ListeningConfig.Commands.Count+")";
+            return MessageBox.Show(View,message,"VoxPad",MessageBoxButton.YesNo,MessageBoxImage.Question,
+                MessageBoxResult.No)==MessageBoxResult.Yes;
+        }
+
         const int MaxRetries=3;
-        bool reconnecting;
+        bool reconnecting,awaitingAudio;
         int retries;
         long retryAt,openedAt;
         Action<Listener> reopen;
@@ -582,8 +688,7 @@ namespace VoxPad
         {
             if(!(error is InputLostException) || reopen==null)
             {
-                Stop(error is InputLostException ? L.T("Audioverbindung unterbrochen","Input disconnected") :
-                    L.T("Spracherkennung beendet","Speech engine stopped"));
+                Stop(error is InputLostException ? MicEvent.Disconnected : MicEvent.EngineError);
                 if(error!=null && !keys.Any) Status(error.GetBaseException().Message,warn);
                 return;
             }
@@ -594,24 +699,29 @@ namespace VoxPad
             listener=null; repeat=null; canSend=false; flashEnd=DateTime.MinValue;
             bool released=keys.ReleaseAll();
             try { old.Dispose(); }
-            catch(Exception) { Stop(L.T("Audiofehler","Audio error"));return; }
-            if(!released) { Stop(L.T("Fehler bei der Tastenfreigabe","Key release error"));return; }
+            catch(Exception) { Stop(MicEvent.AudioError);return; }
+            if(!released) { Stop(MicEvent.ReleaseError);return; }
+            if(!awaitingAudio) Record(MicEvent.AudioLost);
+            awaitingAudio=false;
             RefreshHeld(); level=0; Meter(0);
             ScheduleRetry();
         }
 
         void ScheduleRetry()
         {
-            if(retries>=MaxRetries)
+            bool waiting=retries>=MaxRetries;
+            if(waiting && !game)
             {
-                Stop(L.T("Audioverbindung unterbrochen","Input disconnected"));
+                Stop(MicEvent.Disconnected);
                 Status(L.T("Drei Versuche erfolglos. Prüfe den Eingang und starte das Mikrofon neu.",
                     "Three attempts failed. Check the input and restart the microphone."),warn);
                 return;
             }
-            retryAt=clock.ElapsedMilliseconds+1000*(retries+1);
+            if(retries==MaxRetries) Record(MicEvent.Waiting);
+            retryAt=clock.ElapsedMilliseconds+(waiting ? 15000 : 1000*(retries+1));
             State();
-            Text("Signal").Text=L.T("Audio unterbrochen · Versuch ","Input disconnected · attempt ")+(retries+1)+" / "+MaxRetries;
+            Text("Signal").Text=waiting ? L.T("Warte auf Audioeingang · prüfe alle 15 Sekunden","Waiting for input · checking every 15 seconds") :
+                L.T("Audio unterbrochen · Versuch ","Input disconnected · attempt ")+(retries+1)+" / "+MaxRetries;
             Text("Signal").Foreground=warn;
             Status(L.T("Tasten frei. Verbinde denselben Eingang erneut …","Keys released. Reconnecting to the same input …"),warn);
         }
@@ -619,21 +729,38 @@ namespace VoxPad
         internal void RetryInput()
         {
             if(!reconnecting || reopen==null) return;
-            if(game && (!target.Exists || !Config.Matches(target))) { Stop(L.T("Spielfenster geschlossen","Game window closed"));return; }
-            retries++;
+            if(game && (!target.Exists || !Config.Matches(target))) { Stop(MicEvent.GameClosed);return; }
+            retries=Math.Min(MaxRetries+1,retries+1);
             Listener next=null;
             try
             {
-                next=new Listener(Config,!Config.WindowsEngine,sessionPatterns);
+                next=new Listener(ListeningConfig,!Config.WindowsEngine,sessionPatterns);
                 BeginListening(next,()=>reopen(next),target);
             }
-            catch(Exception)
+            catch(Exception ex)
             {
                 listener=null;
                 try { if(next!=null) next.Dispose(); }
-                catch(Exception) { Stop(L.T("Audiofehler","Audio error"));return; }
+                catch(Exception) { Stop(MicEvent.AudioError);return; }
+                if(!(ex is InputLostException)) { Stop(MicEvent.EngineError);return; }
                 ScheduleRetry();
             }
+        }
+
+        void LevelReceived(int value)
+        {
+            long now=clock.ElapsedMilliseconds;
+            if(awaitingAudio)
+            {
+                // Opening a device can succeed even when no frames arrive.
+                // A zero-amplitude frame is valid proof of a working stream.
+                awaitingAudio=false; openedAt=lastSound=now;
+                State(); Record(MicEvent.Restored);
+                Status(L.T("Audioeingang wieder verbunden. Sag einen neuen Befehl.","Input reconnected. Say a new command."),green);
+            }
+            if(retries>0 && now-openedAt>=10000) retries=0;
+            level=Math.Max(level,value);
+            if(value>6) lastSound=now;
         }
 
         internal void BeginListening(Listener current, Action startAudio, Target chosen=null, Action<Listener> retry=null, WordPatterns patterns=null)
@@ -648,12 +775,13 @@ namespace VoxPad
             }
             target=chosen;
             game=chosen!=null;
+            if(!resumed) PrepareVoiceRoutes();
             listener = current;
             canSend = false;
             repeat=null;
             lastSound=clock.ElapsedMilliseconds;
             lastAdvice=0;
-            current.Level += v => Post(current, delegate { level = Math.Max(level, v); if(v>6) lastSound=clock.ElapsedMilliseconds; });
+            current.Level += v => Post(current, delegate { LevelReceived(v); });
             current.Began += delegate { Post(current, delegate { canSend = game && target != null && target.IsActive; }); };
             current.Rejected += candidate => Post(current, delegate
             {
@@ -664,23 +792,26 @@ namespace VoxPad
                     (isolated && !game ? L.T("„","“")+candidate+L.T("“ gehört · kein Befehl","” heard · no matching command") : L.T("Ton gehört · kein passender Befehl","Speech detected · no matching command"));
                 Text("Signal").Foreground=warn;
             });
+            // In test mode "microphone off" must not overtake a previous match
+            // in the UI queue. Game commands keep their focus checks and priority.
             current.Recognized += h => Post(current, delegate { ProcessWord(h); },
-                h.Stop ? DispatcherPriority.Send : DispatcherPriority.Background);
+                chosen==null ? DispatcherPriority.Send : DispatcherPriority.Background);
             current.Ended += error => Post(current, delegate { InputEnded(error); },
                 error is InputLostException ? DispatcherPriority.Send : DispatcherPriority.Background);
             startAudio();
             reconnecting=false;
+            awaitingAudio=resumed;
             if(resumed)
             {
-                openedAt=clock.ElapsedMilliseconds;
-                Status(L.T("Audioeingang wieder verbunden. Sag einen neuen Befehl.","Input reconnected. Say a new command."),green);
-                Text("Signal").Text=L.T("Warte auf Sprache …","Listening …");
-                Text("Signal").Foreground=soft;
+                Text("Signal").Text=L.T("Warte auf Audiodaten …","Waiting for audio data …");
+                Text("Signal").Foreground=warn;
                 State();
                 return;
             }
+            Record(game ? MicEvent.GameStarted : MicEvent.TestStarted);
             ResetPreview();
             string example=Text("LastWord").ToolTip.ToString();
+            if(current.Missing.Length>0) example=ListeningConfig.Commands.First(current.CanHear).Phrase(Config.Prefix);
             Text("LastWord").Text=L.T("Bereit","Ready");Text("LastWord").ToolTip=null;Text("LastKey").Text="–";
             Text("ResultLabel").Text=L.T("NOCH KEIN TREFFER","NO MATCH YET");
             Text("Signal").Text=L.T("Warte auf Sprache …","Listening …");
@@ -705,13 +836,22 @@ namespace VoxPad
         }
         void ApplyWord(Heard word,bool ok)
         {
+            // Keep the phrase reserved in both recognizers so a discarded
+            // voice stop cannot turn into a different keyboard command.
+            var outcome = Decision.Evaluate(word, Config.Threshold, game, ok && Config.Matches(target), k => SendCommand(word.Command));
+            if(outcome==Outcome.Ignored)
+            {
+                Record(MicEvent.VoiceIgnored);
+                Status(L.T("Sprachabschaltung im Spiel deaktiviert. Nutze F8 oder die Stopptaste.",
+                    "Voice shutdown is disabled in game mode. Use F8 or the stop button."),soft);
+                return;
+            }
             repeat=null;
-            var outcome = Decision.Evaluate(word, Config.Threshold, game, ok && Config.Matches(target), k => keys.Apply(word.Command,clock.ElapsedMilliseconds,target.SendDown));
-            if (outcome == Outcome.Stop) { Stop(L.T("Sprachbefehl „Mikrofon aus“","Voice command “microphone off”")); return; }
+            if (outcome == Outcome.Stop) { Stop(MicEvent.Voice); return; }
             lastAdvice=0;
             if (outcome == Outcome.Release)
             {
-                if (!keys.ReleaseAll()) { Stop(L.T("Fehler bei der Tastenfreigabe","Key release error")); return; }
+                if (!keys.ReleaseAll()) { Stop(MicEvent.ReleaseError); return; }
                 Preview(new Binding(Settings.ReleaseWord,"–"),word.Confidence);
                 Text("LastWord").Text = L.Quote(Settings.ReleaseWord);
                 Text("LastWord").ToolTip = Settings.ReleaseWord;
@@ -752,9 +892,10 @@ namespace VoxPad
                 case Outcome.Preview: Status(word.Command.Duration==0 ? L.T("Im Test erkannt · keine Eingabe","Test match · no keys sent") : "Test · "+hold,green); break;
                 case Outcome.Inactive: Status(L.T("Spielfenster nicht aktiv · keine Eingabe","Game window inactive · no keys sent"),warn); break;
                 case Outcome.Blocked: Status(L.T("Taste belegt oder andere Zusatztaste aktiv.","Key already held or conflicting modifier active."),warn); break;
+                case Outcome.TransferRequired: Status(L.T("Geteilte Taste gesperrt. Prüfe die WoW-Übertragung.","Shared key blocked. Check the WoW transfer."),warn); break;
                 case Outcome.Delivered: Status(word.Command.Duration==0 ? L.T("Tastendruck an Windows gesendet.","Key press sent to Windows.") : hold,green); break;
                 case Outcome.Released: Status(L.Key(word.Command.Key) + L.T(" losgelassen"," released"),green); break;
-                default: Stop(L.T("Tasteneingabe blockiert","Key input blocked")); Status(L.T("Windows hat die Eingabe blockiert. Mikrofon aus.","Windows blocked input. Microphone off."),warn); break;
+                default: Stop(MicEvent.KeyError); Status(L.T("Windows hat die Eingabe blockiert. Mikrofon aus.","Windows blocked input. Microphone off."),warn); break;
             }
         }
 
@@ -772,7 +913,7 @@ namespace VoxPad
         {
             canSend=false; repeat=null;
             if (!keys.Any) return;
-            if (!keys.ReleaseAll()) { Stop(L.T("Fehler bei der Tastenfreigabe","Key release error")); return; }
+            if (!keys.ReleaseAll()) { Stop(MicEvent.ReleaseError); return; }
             RefreshHeld();
             Status(L.T("Fenster gewechselt · Tasten losgelassen","Window changed · keys released"),soft);
         }
@@ -792,21 +933,21 @@ namespace VoxPad
             }
             // A held shortcut can turn the registered F8 hotkey into Shift+F8,
             // Ctrl+F8, etc. Keep the stop key available during the whole hold.
-            if (handle!=IntPtr.Zero && (!registered || keys.HasModifiers) && Keyboard.StopPressed) { Stop("F8"); return; }
+            if (handle!=IntPtr.Zero && (!registered || keys.HasModifiers) && Keyboard.StopPressed) { Stop(MicEvent.Hotkey); return; }
             if (game)
             {
-                if (!target.Exists) { Stop(L.T("Spielfenster geschlossen","Game window closed")); RefreshTargets(); Status(L.T("Spielfenster geschlossen. Mikrofon aus.","Game window closed. Microphone off."),soft); return; }
+                if (!target.Exists) { Stop(MicEvent.GameClosed); RefreshTargets(); Status(L.T("Spielfenster geschlossen. Mikrofon aus.","Game window closed. Microphone off."),soft); return; }
                 if (!target.IsActive) LostTarget();
                 if (!Running) return;
                 State();
             }
             long now = clock.ElapsedMilliseconds;
             if(reconnecting) { if(now>=retryAt) RetryInput(); return; }
-            if(retries>0 && now-openedAt>=10000) retries=0;
+            if(awaitingAudio) return;
             bool expired;
             if (keys.Any)
             {
-                if (!keys.Tick(now,out expired)) { Stop(L.T("Fehler bei der Tastenfreigabe","Key release error")); return; }
+                if (!keys.Tick(now,out expired)) { Stop(MicEvent.ReleaseError); return; }
                 if (expired) { RefreshHeld(); Status(L.T("Zeit abgelaufen · Taste losgelassen","Timer ended · key released"),soft); }
             }
             if(repeat!=null && now>=repeatDue)
@@ -833,11 +974,12 @@ namespace VoxPad
                 flashEnd = DateTime.MinValue;
             }
         }
-        internal void Stop(string reason=null)
+        internal void Stop(MicEvent cause=MicEvent.WindowClosed)
         {
             bool wasRunning=Running;
             var old = listener;
-            reconnecting=false; reopen=null; sessionPatterns=null; retries=0;
+            reconnecting=awaitingAudio=false; reopen=null; sessionPatterns=null; retries=0;
+            autoSession=null; voiceRoutes.Clear();
             listener = null; canSend = false; repeat=null;
             bool released = keys.ReleaseAll();
             if (released) timer.Stop();
@@ -846,14 +988,23 @@ namespace VoxPad
             registered = false;
             if (wasRunning)
             {
+                string reason=MicHistory.Describe(cause);
                 SetControls(false);
+                if(Ui<Border>("BookPanel").Visibility==Visibility.Visible)
+                {
+                    BookProfile.IsEnabled=BookClass.IsEnabled=true;
+                    bookOffset=Ui<ScrollViewer>("BookScroll").VerticalOffset;
+                    RenderBook(true);
+                }
                 RefreshHeld();
                 level=0; Meter(0);
-                Text("Signal").Text=DateTime.Now.ToString("HH:mm:ss")+"   ·   "+(reason??L.T("Mikrofon aus","Microphone off")); Text("Signal").Foreground=soft;
-                if (released) Status(L.T("Mikrofon aus · ","Microphone off · ")+(reason??L.T("alle Tasten frei","all keys released")),soft);
+                Text("Signal").Text=DateTime.Now.ToString("HH:mm:ss")+"   ·   "+reason; Text("Signal").Foreground=soft;
+                if (released) Status(L.T("Mikrofon aus · ","Microphone off · ")+reason,soft);
                 else Status(L.T("Windows blockiert das Loslassen. Drücke die betroffene Taste kurz selbst.","Windows blocked a key release. Tap the affected key manually."),warn);
                 try { if(old!=null) old.Dispose(); } catch (Exception) { Status(L.T("Erkennung wurde unterbrochen.","Speech recognition was interrupted."),warn); }
+                Record(cause);
             }
+            else if(cause==MicEvent.StartError) Record(cause);
         }
     }
 }

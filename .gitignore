@@ -11,6 +11,8 @@
 
 # Runtime data, generated test files and local preferences
 /profile-*/
+/input-*/
+/mic-history.txt
 /Modell-Test/
 /test-output/
 /*.png
@@ -18,6 +20,9 @@
 /language.txt
 /Profiles/
 /update-check.txt
+/wow-addon.txt
+/wow-auto-*.txt
+/TestWow*.lua
 /.VoxPad-*/
 /download-*/
 Patterns.*.dat

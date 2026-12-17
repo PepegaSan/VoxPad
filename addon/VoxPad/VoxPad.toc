@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: VoxPad
+## Notes: Review and enable VoxPad spell bindings for this character. /voxpad
+## Notes-deDE: VoxPad-Zauberbelegungen für diesen Charakter prüfen und aktivieren. /voxpad
+## Version: 1.12.0
+## X-VoxPad-Classes: 9
+## X-VoxPad-Format: 1
+## X-VoxPad-Auto: 1
+## X-VoxPad-Quick: 1
+## SavedVariablesPerCharacter: VoxPadCharacter
+Bindings.lua
+VoxPad.lua

@@ -15,6 +15,12 @@ namespace VoxPad
     {
         public string Word { get; set; }
         public string Key { get; set; }
+        // Optional reference for a custom spoken name. Unassigned spells are never bindings.
+        internal WowSpell Spell;
+        internal string WowForm="auto";
+        internal bool KeyOnly;
+        internal bool VoiceOnly;
+        internal string DisplayKey { get {return VoiceOnly ? L.T("Nur Sprache","Voice only") : L.Key(Key);} }
         // 0 = kurz drücken, -1 = halten, positive Werte = Dauer in Millisekunden.
         public int Duration { get; set; }
         static readonly Dictionary<int,string> DeActions = new Dictionary<int,string> {
@@ -43,7 +49,7 @@ namespace VoxPad
     {
         internal static string StopWord { get { return L.T("Mikrofon aus","microphone off"); } }
         internal static string ReleaseWord { get { return L.T("Stopp","stop"); } }
-        internal const int MaxCount = 100;
+        internal const int MaxCount = 200;
         internal List<Binding> Commands = new List<Binding>();
         internal bool Prefix;
         internal string Device = "";
@@ -54,6 +60,7 @@ namespace VoxPad
             return !IsGameProfile || (window!=null && String.Equals(window.Program,Program,StringComparison.OrdinalIgnoreCase));
         }
         internal bool WindowsEngine;
+        internal bool QuietSpeech;
         internal int Threshold = 60;
         internal static Settings Default()
         {
@@ -71,7 +78,7 @@ namespace VoxPad
 
         internal string Check(Binding item, Binding original,bool? english=null)
         {
-            if (original == null && Commands.Count >= MaxCount) return L.T("Die Liste enthält schon 100 Befehle.","The list already contains 100 commands.");
+            if (original == null && Commands.Count >= MaxCount) return L.T("Maximale Befehle pro Profil erreicht (","Maximum commands per profile reached (")+MaxCount+").";
             if (item.Word.Length < 1 || item.Word.Length > 40 ||
                 !Regex.IsMatch(item.Word, @"^\p{L}+(?:[ -]\p{L}+)*$"))
                 return L.T("Nutze Buchstaben und Leerzeichen, z. B. „vier“ oder „Karte öffnen“.","Use words like “four” or “open map” without numbers.");
@@ -130,11 +137,21 @@ namespace VoxPad
                 if(cfg.IsGameProfile && (String.IsNullOrWhiteSpace(cfg.ProfileName) || cfg.ProfileName.Length>48
                     || cfg.Program!=GameProfile.Normalize(cfg.Program))) throw new InvalidDataException();
                 cfg.WindowsEngine = (bool?)root.Attribute("WindowsErkennung") ?? false;
+                cfg.QuietSpeech = (bool?)root.Attribute("LeiseSprache") ?? false;
                 cfg.Threshold = (int)root.Attribute("Schwelle");
                 if (cfg.Threshold < 5 || cfg.Threshold > 95) throw new InvalidDataException();
                 foreach (var entry in root.Elements("Befehl"))
                 {
                     var item = new Binding(Binding.Clean((string)entry.Attribute("Wort")), (string)entry.Attribute("Taste") ?? "", (int?)entry.Attribute("DauerMs") ?? 0);
+                    var id=(string)entry.Attribute("Zauber");
+                    if(id!=null) item.Spell=WowSpell.All.FirstOrDefault(s=>s.Id==id);
+                    item.KeyOnly=(bool?)entry.Attribute("NurTaste")??false;
+                    item.VoiceOnly=(bool?)entry.Attribute("NurSprache")??false;
+                    if(item.VoiceOnly && (item.Spell==null || item.KeyOnly || item.Duration!=0 ||
+                       !WowTransfer.ForWow(cfg) || WowTransfer.WowKey(item.Key)==null ||
+                       !(item.Key.StartsWith("Ctrl+Shift+") || item.Key.StartsWith("Ctrl+Alt+")))) throw new InvalidDataException();
+                    item.WowForm=(string)entry.Attribute("Gestalt")??"auto";
+                    if(!WowForms.Codes.Contains(item.WowForm)) throw new InvalidDataException();
                     if (cfg.Check(item, null,english) != null) throw new InvalidDataException();
                     cfg.Commands.Add(item);
                 }
@@ -148,7 +165,12 @@ namespace VoxPad
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var root = new XElement("SprachTaste", new XAttribute("Vorsatz", Prefix), new XAttribute("Schwelle", Threshold),
                 new XAttribute("Mikrofon", Device), new XAttribute("WindowsErkennung",WindowsEngine),
-                Commands.Select(b => new XElement("Befehl", new XAttribute("Wort", b.Word), new XAttribute("Taste", b.Key), new XAttribute("DauerMs",b.Duration))));
+                QuietSpeech ? new XAttribute("LeiseSprache",true) : null,
+                Commands.Select(b => new XElement("Befehl", new XAttribute("Wort", b.Word), new XAttribute("Taste", b.Key), new XAttribute("DauerMs",b.Duration),
+                    b.Spell==null ? null : new XAttribute("Zauber",b.Spell.Id),
+                    !b.KeyOnly ? null : new XAttribute("NurTaste",true),
+                    !b.VoiceOnly ? null : new XAttribute("NurSprache",true),
+                    b.WowForm=="auto" ? null : new XAttribute("Gestalt",b.WowForm))));
             if(IsGameProfile) { root.SetAttributeValue("Profil",ProfileName); root.SetAttributeValue("Programm",Program); }
             string temp = path + ".tmp";
             root.Save(temp);
@@ -179,9 +201,11 @@ namespace VoxPad
         internal event Action<int> Level;
         internal event Action<Exception> Ended;
         readonly Offline offline;
+        readonly bool quietSpeech;
         AudioInput input;
         PcmStream stream;
         internal string Missing {get {return offline==null ? "" : String.Join(", ",offline.Missing);}}
+        internal bool CanHear(Binding command) {return phrases.ContainsValue(command);}
 
         internal Listener(Settings cfg,bool useVosk=false,WordPatterns personal=null)
         {
@@ -190,12 +214,16 @@ namespace VoxPad
             var grammar=phrases.Keys.Concat(new[] { Settings.StopWord, Settings.ReleaseWord }).ToArray();
             if(useVosk)
             {
-                offline=new Offline(grammar,delegate {if(Began!=null) Began();},Handle);
+                quietSpeech=cfg.QuietSpeech;
+                offline=new Offline(grammar,delegate {if(Began!=null) Began();},Handle,quietSpeech);
                 if(personal!=null && personal.Prefix==cfg.Prefix)
                 {
                     offline.Patterns=personal;
                     if(!cfg.Prefix) offline.Missing.RemoveAll(w=>personal.Words.ContainsKey(w.ToLowerInvariant()));
                 }
+                // A partially available profile must behave the same on initial
+                // start and reconnect. Keep unknown phrases out of the dispatcher.
+                foreach(string word in offline.Missing) phrases.Remove(word);
                 return;
             }
             var info = SpeechRecognitionEngine.InstalledRecognizers().FirstOrDefault(r => r.Culture.Name == lang.Name);
@@ -257,7 +285,8 @@ namespace VoxPad
         internal void Start(Microphone mic)
         {
             Prepare();
-            input=new AudioInput(mic,Feed,InputEnded);
+            try { input=new AudioInput(mic,Feed,InputEnded); }
+            catch(InvalidOperationException ex) { throw new InputLostException(ex.Message,ex); }
         }
         internal void InputEnded(Exception error) { if(Ended!=null) Ended(error); }
         internal static double Rms(byte[] chunk)
@@ -276,7 +305,9 @@ namespace VoxPad
             {
                 if(closed) return;
                 double rms=Rms(chunk);
-                int value=(int)Math.Max(0,Math.Min(100,(20*Math.Log10(Math.Max(1,rms)/32768.0)+70)*100/70));
+                // Include the additional 6 dB of input range on the meter.
+                double range=quietSpeech?76:70;
+                int value=(int)Math.Max(0,Math.Min(100,(20*Math.Log10(Math.Max(1,rms)/32768.0)+range)*100/range));
                 if(Level!=null) Level(value);
                 if(closed) return;
                 if(offline!=null) offline.Push(chunk,rms);
@@ -303,12 +334,12 @@ namespace VoxPad
         }
     }
 
-    internal enum Outcome { Stop, Release, Released, Weak, Preview, Inactive, Blocked, Delivered, Failed }
+    internal enum Outcome { Stop, Ignored, Release, Released, Weak, Preview, Inactive, Blocked, Delivered, Failed, TransferRequired }
     internal static class Decision
     {
         internal static Outcome Evaluate(Heard word, int threshold, bool game, bool focused, Func<string,Outcome> send)
         {
-            if (word.Stop) return Outcome.Stop;
+            if (word.Stop) return game ? Outcome.Ignored : Outcome.Stop;
             if (word.Release) return Outcome.Release;
             if (word.Command == null || Math.Round(word.Confidence*100) < threshold) return Outcome.Weak;
             if (!game) return Outcome.Preview;

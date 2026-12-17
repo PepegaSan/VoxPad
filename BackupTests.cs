@@ -45,7 +45,7 @@ namespace VoxPad
             first.Commands.Add(new Binding("Verjüngung","Shift+4"));
             first.Save(Path.Combine(profiles,druid+".xml"));
             var second=GameProfile.From(german,"Magier","ExampleGame",false);
-            second.Commands.Add(new Binding("Feuerball","Ctrl+5",-1));
+            second.Commands.Add(new Binding("Feuerball","Win+Ctrl+5",-1));
             second.Save(Path.Combine(profiles,mage+".xml"));
             File.WriteAllText(Path.Combine(profiles,"selected.txt"),mage+"\r\n");
             L.English=true;
@@ -65,6 +65,7 @@ namespace VoxPad
                 samples.AppendTo(path);samples.AppendTo(path);
             }
             File.WriteAllText(Path.Combine(root,"update-check.txt"),"off");
+            new MicHistory(root).Add(MicEvent.AudioLost);
             var unrelated=Path.Combine(root,"private.txt");
             File.WriteAllText(unrelated,"unrelated");
             var ui=new App(L.Profile(root));
@@ -83,7 +84,7 @@ namespace VoxPad
             using(var src=File.OpenRead(zip))
             using(var archive=new ZipArchive(src,ZipArchiveMode.Read))
             {
-                Assert(archive.Entries.Count==13 && archive.GetEntry("private.txt")==null &&
+                Assert(archive.Entries.Count==13 && archive.GetEntry("private.txt")==null && archive.GetEntry("mic-history.txt")==null &&
                     archive.GetEntry("Profiles/de/selected.txt")!=null,"Only known settings, profiles, voice features and checksums");
             }
             Click(ui,"BackupBack");
@@ -165,6 +166,9 @@ namespace VoxPad
             var safety=ui.Ui<TextBlock>("BackupPath").Text;
             Assert(File.Exists(safety) && Backup.Load(safety).Examples==18,"Automatic local safety copy is readable");
             Click(ui,"BackupBack");
+            PickProfile(ui.Ui<ComboBox>("ProfileList"),"Magier");
+            Assert(ui.Config.Commands.Single().Key=="Win+Ctrl+5" && ui.Config.Commands.Single().Duration==-1,
+                "Windows shortcut restored from a profile backup");
             PickProfile(ui.Ui<ComboBox>("ProfileList"),"Druide");
             Assert(ui.Config.Commands.Single().Key=="Shift+4" && WordPatterns.ReadAll(WordPatterns.Filename(root,false),false).Count("vier")==6,
                 "Shortcut and both original training rounds restored");

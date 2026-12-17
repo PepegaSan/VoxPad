@@ -11,6 +11,157 @@ namespace VoxPad
 {
     internal static partial class Pruefung
     {
+        // Simulate a virtual input attenuating the quiet consonant before
+        // the first loud vowel. All audio here comes from the test voice.
+        static byte[] QuietAttack(byte[] pcm,double factor,int trimMs=0)
+        {
+            double[] rms=Enumerable.Range(0,pcm.Length/320).Select(i=>
+                Listener.Rms(pcm.Skip(i*320).Take(320).ToArray())).ToArray();
+            double peak=rms.Max();
+            int vowel=Array.FindIndex(rms,v=>v>=peak*.25)*320;
+            int skip=trimMs==0 ? 0 : Array.FindIndex(rms,v=>v>=peak*.007)*320+trimMs*32;
+            var result=new byte[pcm.Length-skip];
+            for(int i=skip;i+1<pcm.Length;i+=2)
+            {
+                double gain=(i<vowel ? factor : 1)*(trimMs==0 ? 1 : Math.Min(1,(i-skip)/960.0));
+                int value=(int)Math.Round(BitConverter.ToInt16(pcm,i)*gain);
+                result[i-skip]=(byte)value;result[i-skip+1]=(byte)(value>>8);
+            }
+            return result;
+        }
+
+        static void TestSoftSpeech(Settings source,byte[] frost)
+        {
+            double peak=Enumerable.Range(0,frost.Length/640).Max(i=>Listener.Rms(frost.Skip(i*640).Take(640).ToArray()));
+            foreach(bool enabled in new[]{false,true})
+            {
+                var cfg=GameProfile.From(source,"Test","Wow",true);
+                cfg.QuietSpeech=enabled;
+                int starts=0,correct=0,bad=0;
+                using(var l=new Listener(cfg,true))
+                {
+                    l.Began+=delegate {starts++;};
+                    l.Recognized+=h=>{
+                        if(h.Command!=null && h.Command.Word=="Frostblitz" && h.Confidence>=.6) correct++;
+                        else bad++;
+                    };
+                    Feed(l,frost,20/peak);
+                    Assert(starts==(enabled?1:0) && correct==starts && bad==0,"Very soft Frostblitz, quiet mode "+enabled);
+                    Feed(l,frost,1600/peak);
+                    Assert(correct==(enabled?2:1) && bad==0,"Normal-volume Frostblitz, quiet mode "+enabled);
+                    int before=correct;
+                    Feed(l,frost,8/peak);
+                    Assert(correct==before && bad==0,"No command from near-silence "+enabled);
+                }
+            }
+            var noise=new Random(812);
+            int count=0;
+            var gate=new SpeechSegments(delegate {count++;},pcm=>{},true);
+            for(int i=0;i<400;i++)
+            {
+                var frame=new byte[640];
+                for(int j=0;j<640;j+=2)
+                {
+                    int v=noise.Next(-26,27);
+                    frame[j]=(byte)v;frame[j+1]=(byte)(v>>8);
+                }
+                gate.Push(frame,Listener.Rms(frame));
+            }
+            Assert(count==0,"Steady background noise stays below the adaptive threshold");
+            byte[] normal=null,soft=null;
+            var a=new SpeechSegments(delegate {},pcm=>normal=pcm);
+            var b=new SpeechSegments(delegate {},pcm=>soft=pcm,true);
+            Action<byte[]> send=pcm=>{double rms=Listener.Rms(pcm); a.Push(pcm,rms); b.Push(pcm,rms);};
+            for(int n=0;n<40;n++)send(new byte[640]);
+            var loud=Enumerable.Repeat(BitConverter.GetBytes((short)30000),320).SelectMany(v=>v).ToArray();
+            for(int n=0;n<6;n++)send(loud);
+            for(int n=0;n<30;n++)send(new byte[640]);
+            Assert(normal!=null && normal.SequenceEqual(soft),"Loud signal remains bit-for-bit unchanged");
+        }
+
+        static void TestFricatives(SpeechSynthesizer synth)
+        {
+            var cfg=Settings.Default();
+            cfg.Commands.Single(b=>b.Key=="4").Word="Frostblitz";
+            var frost=Pcm(synth,"Frostblitz");
+            TestSoftSpeech(cfg,frost);
+            var personal=new WordPatterns();
+            for(int i=0;i<3;i++) personal.Add("frostblitz",WordSound.Extract(frost));
+            using(var listener=new Listener(cfg,true,personal))
+            {
+                var hits=new List<string>();
+                listener.Recognized+=h=>{ if(h.Command!=null) hits.Add(h.Command.Key); };
+                foreach(string word in new[]{"Frost","Blitz","Frostschutz","Frostbeule","Frostig"})
+                    Feed(listener,Pcm(synth,word),.5);
+                Assert(!hits.Contains("4"),"Neither a partial word nor another compound triggers Frostblitz");
+                hits.Clear();
+                Feed(listener,frost,.5);
+                Feed(listener,QuietAttack(frost,.01),.5);
+                Assert(String.Join(",",hits)=="4,4","Frostblitz and its quiet onset each send one command");
+            }
+            using(var listener=new Listener(cfg,true))
+            {
+                Assert(listener.Missing=="","Both parts of a missing German compound are available");
+                string key=null;
+                listener.Recognized+=h=>{if(h.Command!=null)key=h.Command.Key;};
+                Feed(listener,frost,.5);
+                Assert(key=="4","German compound works with no training");
+            }
+            cfg.Prefix=true;
+            using(var listener=new Listener(cfg,true))
+            {
+                int hits=0;
+                listener.Recognized+=h=>{if(h.Command!=null && h.Command.Key=="4")hits++;};
+                Feed(listener,frost,.5);
+                Assert(hits==0,"Compound recognition cannot supply a missing prefix");
+                Feed(listener,Pcm(synth,"Taste Frostblitz"),.5);
+                Assert(hits==1,"German compound works with its spoken prefix");
+            }
+            cfg.Prefix=false;
+            cfg.Commands.Add(new Binding("Frost Blitz","Shift+5"));
+            using(var listener=new Listener(cfg,true,personal))
+            {
+                string key=null;
+                listener.Recognized+=h=>{if(h.Command!=null)key=h.Command.Key;};
+                Feed(listener,Pcm(synth,"Frost Blitz"),.5);
+                Assert(key=="Shift+5","An explicit two-word binding wins over compound inference");
+            }
+
+            var four=Pcm(synth,"vier");
+            var weak=QuietAttack(four,.01);
+            var set=new WordPatterns();
+            foreach(var pcm in new[]{four,QuietAttack(four,.2),QuietAttack(four,1,50)})
+                Assert(set.Add("vier",WordSound.Extract(pcm)),"Keep a separate pronunciation of vier");
+            float confidence=1;
+            Assert(set.Resolve("wir",false,weak,ref confidence)=="vier" && confidence>=.60f,
+                "Two trained examples can recover vier with an attenuated F");
+            Assert(Decision.Evaluate(new Heard {Command=new Binding("vier","4"),Confidence=confidence},
+                95,true,true,k=>Outcome.Delivered)==Outcome.Weak,"Personal fallback respects the confidence threshold");
+            Assert(set.Resolve("wir",true,weak,ref confidence)=="wir","Preserve an explicit untrained binding");
+            var focus=new WordPatterns();
+            for(int i=0;i<3;i++) focus.Add("vier",WordSound.Extract(four));
+            var faint=QuietAttack(four,.04);
+            var recovered=WordSound.Extract(faint,true);
+            Assert(recovered!=null && recovered.Length>WordSound.Extract(faint).Length,
+                "Recover the low-energy initial sound from before the normal trim point");
+            confidence=1;
+            Assert(focus.Resolve("ihr",false,faint,ref confidence)=="vier" && confidence>=.60f,
+                "A quiet F and matching training can correct ihr to vier");
+            confidence=1;
+            Assert(focus.Resolve("ihr",true,faint,ref confidence)=="ihr","Keep an explicit ihr command");
+            Assert(focus.Resolve("ihr",false,Pcm(synth,"ihr"),ref confidence)=="ihr",
+                "Spoken ihr is not a shortcut for vier");
+            Assert(focus.Resolve("ihr",false,new byte[32000],ref confidence)=="ihr",
+                "No correction without speech evidence");
+            foreach(string word in new[]{"wir","hier","Tier","Bier","für","Fehler"})
+            {
+                confidence=1;
+                var text=word.ToLowerInvariant();
+                Assert(set.Resolve(text,false,Pcm(synth,word),ref confidence)==text,
+                    "No F fallback for "+word);
+            }
+        }
+
         static void TestInputLoss()
         {
             OfflineFiles.Root=Path.Combine(Environment.CurrentDirectory,"Modell-Test");
@@ -50,15 +201,68 @@ namespace VoxPad
                 Assert(game.Down.Count==0 && ui.Ui<TextBlock>("State").Text.Contains("Verbinde") &&
                     !ui.Ui<ComboBox>("ProfileList").IsEnabled && ui.Ui<TextBlock>("Held").Text=="–","Drop releases keys and keeps the session locked");
                 Pump(1120);
+                Assert(next!=null && ui.Ui<TextBlock>("State").Text.Contains("Verbinde"),"Opening a device alone does not prove audio returned");
+                next.Feed(silence);Pump(80);
                 Assert(calls==1 && next!=null && ui.Ui<TextBlock>("State").Text=="Spielmodus aktiv","Automatic reconnect via timer");
                 first.InputEnded(lost);Feed(first,speech,1);Pump(140);
                 Assert(game.Log.Count==4 && calls==1,"Ignore stale callbacks and audio");
                 Feed(next,speech,1);Pump(180);
                 Assert(String.Join(",",game.Log)=="+4,-4,+W,-W,+4,-4","A fresh spoken command is needed after recovery");
-                Feed(next,Pcm(synth,"Mikrofon aus"),1); next.InputEnded(lost); Pump(200);
+                Feed(next,Pcm(synth,"vorwärts"),1);Pump(150);
+                int before=game.Log.Count;
+                var off=Pcm(synth,"Mikrofon aus");
+                Feed(next,off,1);Pump(200);
+                Assert(ui.Ui<TextBlock>("State").Text=="Spielmodus aktiv" && game.Log.Count==before && game.Down.Count==1 &&
+                    new MicHistory(dir).Entries.First().Value==MicEvent.VoiceIgnored,"Voice shutdown cannot stop or send a key in game mode");
+                Feed(next,Pcm(synth,"Stopp"),1);Pump(170);
+                Assert(game.Down.Count==0 && ui.Ui<TextBlock>("State").Text=="Spielmodus aktiv","Stop releases held keys without switching off the microphone");
+                Feed(next,speech,1); Pump(160);
+                Assert(game.Log.Last()=="-4" && game.Log.Count==before+3,"Commands still work after an ignored shutdown");
+                Click(ui,"History"); Capture(ui,"History-de",1064,781);
+                Assert(ui.Ui<Button>("HistoryStop").Visibility==Visibility.Visible &&
+                    ui.Ui<StackPanel>("HistoryRows").Children.Count>=4,"Live history displays the stop button and recent reasons");
+                Click(ui,"HistoryStop");
+                Assert(ui.Ui<TextBlock>("HistoryState").Text=="Mikrofon aus" && new MicHistory(dir).Entries.First().Value==MicEvent.Manual,
+                    "History stop button cancels listening");
+                Click(ui,"HistoryBack");
+                var testVoice=new Listener(ui.Config,true);
+                ui.BeginListening(testVoice,delegate{},null,retry=>calls++);
+                Feed(testVoice,speech,1); Feed(testVoice,off,1); testVoice.InputEnded(lost); Pump(200);
                 ui.RetryInput();
                 Assert(ui.Ui<TextBlock>("State").Text=="Mikrofon aus" && ui.Ui<TextBlock>("Signal").Text.Contains("Sprachbefehl")
-                    && calls==1,"Explicit voice stop takes priority over an input interruption");
+                    && calls==1,"Test mode voice stop takes priority over an input interruption");
+                Assert(ui.Ui<TextBlock>("LastKey").Text=="4","A queued test match stays visible when microphone off follows immediately");
+
+                int attempts=0;
+                Listener recovered=null;
+                var disrupted=new Listener(ui.Config,true);
+                ui.BeginListening(disrupted,delegate{},game,retry=>{ if(++attempts<=5) throw lost; recovered=retry; });
+                disrupted.InputEnded(lost);Pump(80);
+                for(int i=0;i<5;i++) ui.RetryInput();
+                Assert(attempts==5 && ui.Ui<TextBlock>("State").Text.Contains("Verbinde") &&
+                    ui.Ui<TextBlock>("Signal").Text.Contains("15 Sekunden") && !ui.Ui<Button>("BackupMenu").IsEnabled &&
+                    new MicHistory(dir).Entries.Count(e=>e.Value==MicEvent.Waiting)==1,"Game survives a long outage and logs the slower retry interval once");
+                Pump(13000);
+                Assert(attempts==5 && recovered==null,"No rapid retries during a long outage");
+                Pump(2500);
+                Assert(recovered!=null && ui.Ui<TextBlock>("State").Text.Contains("Verbinde"),"Automatic retry after 15 seconds waits for the first frame");
+                recovered.Feed(silence); Pump(80);
+                before=game.Log.Count;
+                Feed(recovered,speech,1); Pump(160);
+                Assert(attempts==6 && game.Log.Count==before+2 && game.Log.Last()=="-4" &&
+                    new MicHistory(dir).Entries.First().Value==MicEvent.Restored,"Automatic reconnect resumes fresh speech after more than three failures");
+                recovered.InputEnded(lost);Pump(80);
+                bool handled=false;
+                ui.Hotkey(IntPtr.Zero,0x312,new IntPtr(Keyboard.HotkeyId),IntPtr.Zero,ref handled);
+                ui.RetryInput();
+                Assert(handled && attempts==6 && ui.Ui<TextBlock>("State").Text=="Mikrofon aus" &&
+                    new MicHistory(dir).Entries.First().Value==MicEvent.Hotkey,"F8 cancels long-term recovery");
+                disrupted=new Listener(ui.Config,true);
+                ui.BeginListening(disrupted,delegate{},game,retry=>attempts++);
+                disrupted.InputEnded(lost);Pump(80);
+                game.Closed=true;
+                ui.RetryInput();
+                Assert(attempts==6 && new MicHistory(dir).Entries.First().Value==MicEvent.GameClosed,"Never reactivate after the game window closes");
             }
             var current=new Listener(ui.Config,true);
             ui.BeginListening(current,delegate{},null,retry=>calls++);
@@ -70,7 +274,7 @@ namespace VoxPad
             current.InputEnded(lost);Pump(80);
             for(int i=0;i<5;i++) ui.RetryInput();
             Assert(calls==4 && ui.Ui<TextBlock>("State").Text=="Mikrofon aus" && ui.Ui<TextBlock>("Result").Text.Contains("Drei")
-                && ui.Ui<ComboBox>("ProfileList").IsEnabled,"Missing input stops after three retries");
+                && ui.Ui<ComboBox>("ProfileList").IsEnabled,"Test mode stops after three failed retries");
             current=new Listener(ui.Config,true);
             ui.BeginListening(current,delegate{},null,retry=>calls++);
             current.InputEnded(new IOException("Recognition error"));Pump(80);ui.RetryInput();
@@ -83,6 +287,19 @@ namespace VoxPad
                 ui.RetryInput();
             }
             Assert(calls==7 && ui.Ui<TextBlock>("State").Text=="Mikrofon aus","Repeated losses after reopening are bounded");
+            string path=Path.Combine(dir,"mic-history.txt");
+            Assert(File.ReadAllLines(path).All(line=>line.Length>20 && Enum.IsDefined(typeof(MicEvent),line.Substring(20))),
+                "Only timestamps and known event codes are stored");
+            File.WriteAllText(path,"2025-01-01 01:00:00 9000"+Environment.NewLine+"malformed"+Environment.NewLine
+                +"2025-01-01 01:00:00 AudioLost"+Environment.NewLine);
+            var history=new MicHistory(dir);
+            Assert(history.Entries.Count==1 && history.Entries.First().Value==MicEvent.AudioLost,"Invalid history data ignored");
+            for(int i=0;i<38;i++)history.Add(MicEvent.AudioLost);
+            history.Add(MicEvent.Restored);
+            history=new MicHistory(dir);
+            Assert(history.Entries.Count==32 && history.Entries.First().Value==MicEvent.Restored,"History is capped to 32 entries across launches");
+            Click(ui,"History");Click(ui,"HistoryClear");Click(ui,"HistoryBack");
+            Assert(!new MicHistory(dir).Entries.Any(),"Clearing history persists");
             application.Shutdown();
         }
 
@@ -93,7 +310,13 @@ namespace VoxPad
             Assert(cfg.Check(tap,null)==null && L.Key(tap.Key)=="Shift + 4","German shortcut label");
             Assert(Keyboard.Build(0xA0,0)[0].body.key.scan==0x2a && Keyboard.Build(0xA2,0)[0].body.key.scan==0x1d &&
                 Keyboard.Build(0xA4,0)[0].body.key.scan==0x38,"Left Shift, Ctrl and Alt scan codes");
-            foreach(var bad in new[]{"Shift+F8","Ctrl+Shift+Esc","Alt+Tab","Alt+F4","Shift+Alt+Leertaste","Win+4","Shift+Shift+4","4+5","Shift+"})
+            var win=Keyboard.Build(0x5B,0);
+            Assert(win[0].body.key.scan==0x5B && win[0].body.key.flags==9 && win[1].body.key.flags==11,
+                "Extended Windows scan code for both press and release");
+            Assert(cfg.Check(new Binding("Zauber","Win+4"),null)==null &&
+                L.Key("Win+Ctrl+Shift+Alt+4")=="Win + Strg + Shift + Alt + 4","Windows modifier and German shortcut label");
+            foreach(var bad in new[]{"Shift+F8","Ctrl+Shift+Esc","Alt+Tab","Alt+F4","Shift+Alt+Leertaste","Win","Win+","Win+Win+4",
+                "Win+F8","Win+Alt+F4","Win+Ctrl+Esc","Shift+Shift+4","4+5","Shift+"})
                 Assert(cfg.Check(new Binding("Feuer",bad),null)!=null,"Reject "+bad);
             var keys=new HeldKeys();
             var game=new TestTarget();
@@ -149,6 +372,34 @@ namespace VoxPad
             Assert(!keys.ReleaseAll() && keys.Any && keys.ReleaseAll() && String.Join(",",game.Log)=="+Ctrl,+Shift,+Alt,+5,-5,-Alt,-Shift,-Ctrl" &&
                 !game.Down.Any(),"Partial release never resends completed events");
             Assert(keys.Apply(tap,5000,game.SendDown)==Outcome.Delivered && keys.ReleaseAll() && !game.Down.Any(),"Modifier state restored for next command");
+            game=new TestTarget();
+            var winTap=new Binding("Test","Win+4");
+            foreach(int physical in new[]{0x5B,0x5C})
+            {
+                game.Down.Add(physical);
+                Assert(keys.Apply(winTap,0,game.SendDown)==Outcome.Blocked && game.Log.Count==0 && game.Down.SetEquals(new[]{physical}),
+                    "Do not release a physical Windows key "+physical);
+                game.Down.Clear();
+            }
+            Assert(keys.Apply(winTap,0,game.SendDown)==Outcome.Delivered && keys.Tick(55,out expired) &&
+                String.Join(",",game.Log)=="+Win,+4,-4,-Win" && !game.Down.Any(),"Windows tap uses one simultaneous batch and releases Win last");
+            game.Log.Clear();
+            var holdWin=new Binding("Halten","Win+W",-1);
+            keys.Apply(holdWin,100,game.SendDown);
+            Assert(keys.Apply(new Binding("Zeit","Win+5",500),150,game.SendDown)==Outcome.Delivered &&
+                keys.Apply(tap,160,game.SendDown)==Outcome.Blocked && keys.Apply(holdWin,200,game.SendDown)==Outcome.Released &&
+                keys.Tick(650,out expired) && expired && !game.Down.Any() && String.Join(",",game.Log)=="+Win,+W,+5,-W,-5,-Win",
+                "Shared Windows key survives a hold and timed action");
+            game.Log.Clear();
+            var all=new Binding("Kombi","Win+Ctrl+Shift+Alt+Bild auf",-1);
+            game.ChangeWindow=true;
+            Assert(keys.Apply(all,700,game.SendDown)==Outcome.Delivered && !game.Active && keys.ReleaseAll() && !game.Down.Any() &&
+                String.Join(",",game.Log)=="+Win,+Ctrl,+Shift,+Alt,+Bild auf,-Bild auf,-Alt,-Shift,-Ctrl,-Win",
+                "All four modifiers release on focus change");
+            game=new TestTarget();
+            game.Accept.Enqueue(1);
+            Assert(keys.Apply(winTap,800,game.SendDown)==Outcome.Failed && !keys.Any && !game.Down.Any() &&
+                String.Join(",",game.Log)=="+Win,-Win","Release Win immediately on a partial key-down");
         }
 
         static void TestPublicRelease()
@@ -177,15 +428,16 @@ namespace VoxPad
                 {'name':'VoxPad.exe.sha256','browser_download_url':'URL/VoxPad.exe.sha256','state':'uploaded','size':78}]}";
             json=json.Replace("'", "\"").Replace("HASH",sha).Replace("URL",ReleaseInfo.Releases+"/download/v1.10.0");
             var current=typeof(App).Assembly.GetName().Version;
-            var info=ReleaseInfo.Parse(json,current);
-            Assert(info.Version==new Version(1,10,0,0),"Numeric version comparison");
+            var baseline=new Version(1,9,0,0);
+            var info=ReleaseInfo.Parse(json,baseline);
+            Assert(info!=null && info.Version==new Version(1,10,0,0),"Numeric version comparison");
             Assert(ReleaseInfo.Parse(json,info.Version)==null && ReleaseInfo.Parse(json,new Version(2,0,0,0))==null,"No same-version install or downgrade");
             foreach(string bad in new[]{json.Replace("false","true"),json.Replace("v1.10.0","v1.10.0-beta"),
                 json.Replace("github.com","example.org"),json.Replace(sha,"bad"),json.Replace("uploaded","empty"),
                 json.Replace("110000000","1000000000"),json.Replace("VoxPad.exe.sha256","other")})
             {
                 bool blocked=false;
-                try {ReleaseInfo.Parse(bad,current);}catch(InvalidDataException){blocked=true;}
+                try {ReleaseInfo.Parse(bad,baseline);}catch(InvalidDataException){blocked=true;}
                 Assert(blocked,"Invalid release blocked");
             }
             Assert(info.ChecksumMatches(sha+"  VoxPad.exe\r\n") && !info.ChecksumMatches(sha+"  Other.exe") && !info.ChecksumMatches(new string('f',64)+"  VoxPad.exe"),"Exact checksum and filename");
@@ -327,6 +579,29 @@ namespace VoxPad
                 Feed(again,pcm,1.0); Pump(400);
                 Assert(!game.Active && !game.Down.Any() && String.Join(",",game.Log)=="+Shift,+4,-4,-Shift","Focus loss releases the voice shortcut");
                 ui.Stop();game.Active=true;game.ChangeWindow=false;
+                var row=(Button)ui.Ui<StackPanel>("Rows").Children[0];
+                row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var win=ui.Ui<CheckBox>("ModWin");
+                Capture(ui,"Win-off",1064,781);
+                double height=ui.Ui<Border>("EditPanel").ActualHeight;
+                Assert(win.IsChecked==false && ui.Ui<TextBlock>("WinHint").Visibility==Visibility.Collapsed,
+                    "Windows starts unchecked for existing shortcuts");
+                win.IsChecked=true;
+                Capture(ui,"Win-de",1064,781);
+                Assert(ui.Ui<TextBlock>("ChordPreview").Text=="Win + Shift + 4" &&
+                    ui.Ui<TextBlock>("WinHint").Visibility==Visibility.Visible,"Windows preview and system shortcut notice");
+                Assert(ui.Ui<Border>("EditPanel").ActualHeight==height,"Windows notice keeps the editor in place");
+                Click(ui,"Save");
+                game.Log.Clear();
+                var windowsKey=new Listener(ui.Config,true,WordPatterns.Load(patterns,ui.Config));
+                ui.BeginListening(windowsKey,delegate{},game);
+                Feed(windowsKey,pcm,1.0); Pump(400);
+                Assert(String.Join(",",game.Log)=="+Win,+Shift,+4,-4,-Shift,-Win" && !game.Down.Any() &&
+                    ui.Ui<TextBlock>("LastKey").Text=="Win + Shift + 4","Trained voice command to simulated Windows shortcut");
+                ui.Stop();
+                ((Button)ui.Ui<StackPanel>("Rows").Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert(win.IsChecked==true,"Reopen Windows modifier in the editor");
+                win.IsChecked=false;Click(ui,"Save");
                 PickProfile(choices,"Magier");
                 Assert(WordPatterns.Load(patterns,ui.Config)==null,"Druid voice pattern inactive for Mage");
             }
@@ -370,8 +645,15 @@ namespace VoxPad
             reloaded.Ui<CheckBox>("ModAlt").IsChecked=true;
             reloaded.Ui<ComboBox>("KeyList").SelectedItem="Page Up";
             Assert(reloaded.Ui<TextBlock>("ChordPreview").Text=="Ctrl + Shift + Alt + Page Up","English combined modifiers and key label");
+            reloaded.Ui<CheckBox>("ModWin").IsChecked=true;
+            Assert(reloaded.Ui<TextBlock>("ChordPreview").Text=="Win + Ctrl + Shift + Alt + Page Up","English Windows shortcut preview");
+            Capture(reloaded,"Win-en",1064,781);
             Click(reloaded,"Save");
-            Assert(Settings.Read(L.Profile(dir)).Commands.Last().Key=="Ctrl+Shift+Alt+Bild auf","Language-independent chord storage");
+            Assert(Settings.Read(L.Profile(dir)).Commands.Last().Key=="Win+Ctrl+Shift+Alt+Bild auf","Language-independent Windows chord storage");
+            Click(reloaded,"New");
+            Assert(reloaded.Ui<CheckBox>("ModWin").IsChecked==false &&
+                reloaded.Ui<TextBlock>("WinHint").Visibility==Visibility.Collapsed,"New binding clears Windows and notice");
+            Click(reloaded,"Cancel");
             reloaded.Ui<ComboBox>("Locale").SelectedIndex=0;
             PickProfile(picker,"Magier"); Click(reloaded,"ProfileEdit");Click(reloaded,"ProfileDelete");Click(reloaded,"ProfileDelete");
             Assert(picker.Items.Count==3 && reloaded.Config.ProfileName=="Druide" && reloaded.Config.Commands.Single().Key=="Shift+4","Delete Mage keeps Druid and its commands");

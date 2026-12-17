@@ -43,7 +43,39 @@ namespace VoxPad
             for(int i=0;i<=N/2;i++) re[i]=re[i]*re[i]+im[i]*im[i];
         }
 
-        internal static float[][] Extract(byte[] pcm)
+        // An input filter can leave a low-energy /f/ below the normal
+        // trimming gate. Look for its sustained high-frequency noise just
+        // before the vowel, relative to the quiet lead-in of this utterance.
+        static int QuietF(short[] samples,double[] power,double peak)
+        {
+            int vowel=Array.FindIndex(power,p=>p>=peak*.0625);
+            int first=Math.Max(0,vowel-18);
+            if(vowel<5)return -1;
+            double floor=0;
+            for(int i=0;i<first;i++)floor+=power[i];
+            double threshold=Math.Max(4,first>0 ? 6*floor/first : 0);
+            int start=-1,count=0,run=0,longest=0,last=-1;
+            for(int i=first;i<=vowel;i++)
+            {
+                double signal=0,change=0;
+                int begin=i*Step;
+                for(int p=begin+1;p<begin+Step;p++)
+                {
+                    double x=samples[p],d=x-samples[p-1];
+                    signal+=x*x;
+                    change+=d*d;
+                }
+                if(signal>=threshold*Step && change>signal*.85)
+                {
+                    if(start<0) start=i;
+                    count++; last=i; longest=Math.Max(longest,++run);
+                }
+                else run=0;
+            }
+            return count>=5 && longest>=3 && vowel-last<=6 ? start : -1;
+        }
+
+        internal static float[][] Extract(byte[] pcm,bool includeQuietF=false)
         {
             int length=pcm.Length/2;
             if(length<Window || length>16000*5) return null;
@@ -60,6 +92,12 @@ namespace VoxPad
             if(peak<24*24) return null;
             double gate=Math.Max(16*16,peak*.0006);
             int start=Array.FindIndex(power,x=>x>=gate), end=Array.FindLastIndex(power,x=>x>=gate);
+            if(includeQuietF)
+            {
+                int onset=QuietF(samples,power,peak);
+                if(onset<0 || start<onset-7) return null;
+                start=Math.Min(start,onset);
+            }
             if(end-start+1<Min) return null;
             // Bound comparison cost even for a full list of longer phrases.
             var frames=new float[Math.Min(Max,end-start+1)][];
@@ -94,18 +132,62 @@ namespace VoxPad
             return frames;
         }
 
+        // A second view of a saved example, computed in memory. Average the
+        // spectral shape across neighbouring frames, keeping each vector at
+        // unit length. The original features and training files stay intact.
+        internal static float[][] Smooth(float[][] frames)
+        {
+            const int radius=4;
+            var result=new float[frames.Length][];
+            for(int i=0;i<frames.Length;i++)
+            {
+                var row=result[i]=new float[Bands];
+                for(int j=Math.Max(0,i-radius);j<=Math.Min(i+radius,frames.Length-1);j++)
+                {
+                    int weight=radius+1-Math.Abs(j-i);
+                    for(int k=0;k<Bands;k++) row[k]+=weight*frames[j][k];
+                }
+                double norm=0;
+                for(int k=0;k<Bands;k++) norm+=row[k]*row[k];
+                if(norm>0)
+                {
+                    float scale=(float)(1/Math.Sqrt(norm));
+                    for(int k=0;k<Bands;k++) row[k]*=scale;
+                }
+            }
+            return result;
+        }
+
+        static int FricativeFrames(float[][] frames)
+        {
+            // Only a short high-frequency onset may be missing. Never skip
+            // the vowel, the end of the word or more than 25% of the sample.
+            int limit=Math.Min(14,frames.Length/4);
+            for(int i=0;i<limit;i++)
+            {
+                double high=0,low=0;
+                for(int b=12;b<Bands;b++) high+=frames[i][b];
+                for(int b=0;b<9;b++) low+=frames[i][b];
+                if(high/(Bands-12)-low/9<.08) return i;
+            }
+            return limit;
+        }
+
         // Dynamic time warping with bounded local drift and a penalty for
         // stretching a sound. Short partial matches can't skip word endings.
-        internal static double Distance(float[][] a,float[][] b)
+        internal static double Distance(float[][] a,float[][] b,bool flexibleStart=false)
         {
             int n=a.Length,m=b.Length;
             if(n>m*2 || m>n*2) return 1;
             var prev=Enumerable.Repeat(1000d,m+1).ToArray();
             var next=new double[m+1];
             prev[0]=0;
+            int leadA=flexibleStart ? FricativeFrames(a) : 0;
+            int leadB=flexibleStart ? FricativeFrames(b) : 0;
+            for(int j=1;j<=leadB;j++) prev[j]=.16*j;
             for(int i=1;i<=n;i++)
             {
-                next[0]=1000;
+                next[0]=i<=leadA ? .16*i : 1000;
                 for(int j=1;j<=m;j++)
                 {
                     if(Math.Abs(i*m-j*n)>.28*n*m) { next[j]=1000; continue; }
@@ -174,6 +256,35 @@ namespace VoxPad
             return Math.Max(.04,Math.Min(.17,d[1]*1.12+.015));
         }
 
+        // Noise suppression can change the initial /f/ much more than the
+        // vowel. Keep two independent examples from the same training round
+        // and require a clear lead over the next trained command.
+        static double SoftOnsetScore(List<float[][]> list,float[][] sample,bool unknown,bool heardF=false)
+        {
+            var smooth=WordSound.Smooth(sample);
+            double best=1;
+            for(int i=0;i+Examples<=list.Count;i+=Examples)
+            {
+                // A close pair in one round should narrow the fallback too.
+                // Otherwise clipped vowels can match several common words.
+                var forms=new float[Examples][][];
+                for(int j=0;j<Examples;j++) forms[j]=WordSound.Smooth(list[i+j]);
+                double nearest=Math.Min(WordSound.Distance(forms[0],forms[1]),
+                    Math.Min(WordSound.Distance(forms[0],forms[2]),WordSound.Distance(forms[1],forms[2])));
+                double limit=Math.Min(unknown ? .135 : .122,Math.Max(.035,nearest*1.15+.018));
+                if(heardF) limit=Math.Min(.158,Math.Max(.035,nearest*1.4+.024));
+                var costs=new double[Examples];
+                for(int j=0;j<Examples;j++)
+                    costs[j]=WordSound.Distance(forms[j],smooth,true);
+                Array.Sort(costs);
+                double score=(costs[0]+costs[1])*.5;
+                bool supported=costs[1]<=limit+(heardF ? .022 : .035);
+                if(heardF && costs[0]<.035 && costs[1]<=Math.Min(.29,nearest+.08)) supported=true;
+                if(supported && score<=limit) best=Math.Min(best,score);
+            }
+            return best;
+        }
+
         internal bool Add(string word,float[][] sample)
         {
             if(sample==null || String.IsNullOrEmpty(word)) return false;
@@ -205,6 +316,21 @@ namespace VoxPad
             }
             var sample=WordSound.Extract(pcm);
             if(sample==null) return text;
+            string matched=MatchFeatures(text,assigned,several,sample,ref confidence);
+            if(matched==text && !assigned && !Prefix && !L.English && text=="ihr" && Count("vier")>=Examples)
+            {
+                var full=WordSound.Extract(pcm,true);
+                if(full==null) return text;
+                double cost=Score("vier",full);
+                if(cost>.32 || Words.Keys.Any(k=>k!="vier" && Score(k,full)<cost+.09)) return text;
+                double supported=SoftOnsetScore(Words["vier"],full,false,true);
+                if(supported<1) {confidence=(float)(.94-1.95*supported);return "vier";}
+            }
+            return matched;
+        }
+
+        string MatchFeatures(string text,bool assigned,bool several,float[][] sample,ref float confidence)
+        {
             string best=null;
             double first=1,second=1,assignedCost=1;
             foreach(var pair in Words)
@@ -214,21 +340,29 @@ namespace VoxPad
                 if(cost<first) { second=first; first=cost; best=pair.Key; }
                 else second=Math.Min(second,cost);
             }
-            if(first>.17) return text;
-            bool strict=!assigned && confidence>=.90f && text!="" && text!="[unk]";
-            // A newer and more consistent round should not disqualify an
-            // earlier match. Check each round against its own tolerance.
+            if(best==null || first>.27) return text;
+            bool unknown=text=="" || text=="[unk]";
+            bool strict=!assigned && confidence>=.90f && !unknown;
+            double limit=assigned ? .17 : unknown ? .145 : .115;
+            // Only reconsider the global distance cut-off for a weak onset.
+            // Preserve a rejection by a particularly consistent training round.
+            if(first>limit)
+            {
+                if(L.English || Prefix || assigned || several || second-first<.09 ||
+                    (best[0]!='f' && best[0]!='v') || best.Contains(" ")) return text;
+                double score=SoftOnsetScore(Words[best],sample,unknown);
+                if(score>=1) return text;
+                confidence=(float)(.94-score*2.7);
+                return best;
+            }
             first=BestRound(Words[best],sample,true,strict);
-            if(first>.17) return text;
+            if(first>limit) return text;
             if(several && (first>.1 || !best.Contains(" "))) return text;
             if(second-first<.065)
             {
                 if(assigned && assignedCost-first<.065) { confidence=0; return ""; }
                 return text;
             }
-            // Require a close acoustic match to two examples. A transcript
-            // such as "wir" alone can never become a command.
-            if(!assigned && first>(text=="" || text=="[unk]" ? .145 : .115)) return text;
             if(assigned && text!=best && assignedCost-first<.1) return text;
             float estimate=(float)Math.Max(.55,.99-first*2.15);
             if(text!=best || confidence<estimate) confidence=estimate;

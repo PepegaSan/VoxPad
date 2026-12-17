@@ -28,8 +28,8 @@ namespace VoxPad
         internal static Settings From(Settings source,string name,string program,bool copy)
         {
             var s=new Settings {ProfileName=name,Program=program,Device=source.Device,Threshold=source.Threshold,
-                Prefix=source.Prefix,WindowsEngine=source.WindowsEngine};
-            if(copy) foreach(var b in source.Commands) s.Commands.Add(new Binding(b.Word,b.Key,b.Duration));
+                Prefix=source.Prefix,WindowsEngine=source.WindowsEngine,QuietSpeech=source.QuietSpeech};
+            if(copy) foreach(var b in source.Commands) s.Commands.Add(new Binding(b.Word,b.Key,b.Duration) {Spell=b.Spell,WowForm=b.WowForm,KeyOnly=b.KeyOnly,VoiceOnly=b.VoiceOnly && WowTransfer.ForWow(s)});
             return s;
         }
     }
@@ -199,7 +199,7 @@ namespace VoxPad
         void OpenPanel(string name)
         {
             Ui<Grid>("Page").IsEnabled=false;
-            foreach(string panel in new[]{"EditPanel","HelpPanel","TrainPanel","UpdatePanel","ProfilePanel","BackupPanel"}) Show(panel,panel==name);
+            foreach(string panel in new[]{"EditPanel","HelpPanel","TrainPanel","UpdatePanel","ProfilePanel","BackupPanel","HistoryPanel","BookPanel","SendPanel","QuickPanel"}) Show(panel,panel==name);
             Show("Overlay",true);
         }
 

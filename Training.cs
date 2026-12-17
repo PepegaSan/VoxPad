@@ -25,7 +25,7 @@ namespace VoxPad
         WordPatterns ReadPatterns()
         {
             if(Config.WindowsEngine) return null;
-            try { return WordPatterns.Load(PatternFile,Config); }
+            try { return WordPatterns.Load(PatternFile,ListeningConfig); }
             catch(Exception ex)
             {
                 MessageBox.Show(View,L.T("Die Sprachmuster konnten nicht geladen werden. Vosk startet ohne Training.\n\n",
@@ -171,7 +171,7 @@ namespace VoxPad
             var detector=new SpeechSegments(delegate {},pcm=>{
                 var sample=pcm==null ? null : WordSound.Extract(pcm);
                 post(()=>TrainingExample(sample));
-            });
+            },Config.QuietSpeech);
             try
             {
                 trainingInput=open(block=>detector.Push(block,Listener.Rms(block)),ex=>post(()=>InterruptTraining(ex.Message)));
