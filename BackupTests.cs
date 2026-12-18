@@ -183,6 +183,7 @@ namespace VoxPad
             defaults.Restore(root,true);
             Assert(Directory.GetFiles(profiles,"*.xml").Length==0 && !File.Exists(WordPatterns.Filename(root,false)) &&
                 File.ReadAllText(unrelated)=="unrelated","Full restore replaces absent data without touching other files");
+            TestWowBackup(temp);
             application.Shutdown();
         }
     }

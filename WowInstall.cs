@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -56,6 +57,23 @@ namespace VoxPad
             }
             throw new InvalidDataException(L.T("Eigene Änderungen im Add-on. Die Dateien bleiben erhalten.","Custom add-on files found. Nothing was changed."));
         }
+        // Validate both files before either is changed. Restores use this
+        // same installer plan but journal file replacements for rollback.
+        internal static Dictionary<string,byte[]> Plan(string dest)
+        {
+            var changes=new Dictionary<string,byte[]>();
+            bool existing=Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any();
+            foreach(var name in new[]{"VoxPad.lua","VoxPad.toc"})
+            {
+                var bytes=Embedded(name);
+                var path=Path.Combine(dest,name);
+                if(!File.Exists(path) || NeedsUpdate(path,bytes,name=="VoxPad.lua" ? OldScripts : OldManifests))
+                    changes.Add(name,bytes);
+            }
+            if(existing) WowTransfer.Read(Path.Combine(dest,"Bindings.lua"));
+            else changes.Add("Bindings.lua",Embedded("Bindings.lua"));
+            return changes;
+        }
         static void Replace(string file,byte[] bytes)
         {
             string temp=file+Guid.NewGuid().ToString("N")+".tmp";
@@ -65,25 +83,15 @@ namespace VoxPad
         internal static string Install(string game)
         {
             string dest=Destination(game);
-            string script=Path.Combine(dest,"VoxPad.lua"),toc=Path.Combine(dest,"VoxPad.toc"),data=Path.Combine(dest,"Bindings.lua");
-            var lua=Embedded("VoxPad.lua");
-            var manifest=Embedded("VoxPad.toc");
-            if(Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any())
-            {
-                bool updateScript=NeedsUpdate(script,lua,OldScripts);
-                bool updateToc=NeedsUpdate(toc,manifest,OldManifests);
-                WowTransfer.Read(data);
-                if(updateScript) Replace(script,lua);
-                if(updateToc) Replace(toc,manifest);
-                return dest;
-            }
+            var changes=Plan(dest);
             Directory.CreateDirectory(dest);
             Destination(game);
-            foreach(var name in new[]{"Bindings.lua","VoxPad.lua","VoxPad.toc"})
+            foreach(var item in changes)
             {
-                var bytes=Embedded(name);
-                using(var f=new FileStream(Path.Combine(dest,name),FileMode.CreateNew,FileAccess.Write,FileShare.None))
-                    f.Write(bytes,0,bytes.Length);
+                string path=Path.Combine(dest,item.Key);
+                if(File.Exists(path)) Replace(path,item.Value);
+                else using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    f.Write(item.Value,0,item.Value.Length);
             }
             return dest;
         }

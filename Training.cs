@@ -87,10 +87,13 @@ namespace VoxPad
                 string word=WordPatterns.Id(b,Config.Prefix);
                 int examples=storedPatterns.Count(word);
                 string countLabel=examples+L.T(" Beispiele"," samples");
+                string other=WowSpell.OtherStarfireName(Config,b);
+                int shared=other==null ? 0 : storedPatterns.Count((Config.Prefix?"taste ":"")+other.ToLowerInvariant());
+                if(shared>0) countLabel=(examples>0 ? examples+" + " : "")+shared+" von „"+other+"“";
                 var row=new DockPanel {LastChildFill=true};
                 var key=new TextBlock {Text=L.Key(b.Key),Foreground=pale,FontWeight=FontWeights.SemiBold,MinWidth=54,Margin=new Thickness(10,0,0,0),TextAlignment=TextAlignment.Right};
                 DockPanel.SetDock(key,Dock.Right);row.Children.Add(key);
-                if(examples>0)
+                if(examples>0 || shared>0)
                 {
                     var tag=new TextBlock {Text=countLabel,Foreground=green,FontSize=12,Margin=new Thickness(10,0,0,0)};
                     DockPanel.SetDock(tag,Dock.Right);row.Children.Add(tag);

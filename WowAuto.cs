@@ -121,8 +121,32 @@ namespace VoxPad
                     plan.Routes.Add(b,new Binding(b.Word,row.Voice));
                 }
             }
+            if(plan.Errors.Count==0) ShareStarfire(plan,allCommands);
             if(combined.Commands.Count>Settings.MaxCount) plan.Errors.Add(L.T("Höchstens 200 gemeinsame Sprachbefehle.","Use up to 200 commands in total."));
             return plan;
+        }
+
+        // Merge only after normal allocation. This keeps all unrelated
+        // shortcuts stable, including those following the older spelling.
+        static void ShareStarfire(WowTransfer plan,Binding[] allCommands)
+        {
+            var names=allCommands.Where(b=>WowSpell.IsStarfireName(b.Word)).ToArray();
+            if(names.Select(Phrase).Distinct().Count()!=2 || !names.All(WowSpell.IsStarfire) ||
+               allCommands.Any(WowSpell.ExplicitStarfirePhrase)) return;
+            var rows=plan.Rows.Where(r=>r.Commands.Any(WowSpell.IsStarfire)).ToArray();
+            if(rows.Any(r=>r.Commands.Count!=1) ||
+               plan.Parts.Any(p=>p.Rows.Count(r=>r.Commands.Any(WowSpell.IsStarfire))>1)) return;
+            var canonical=rows.First(r=>Phrase(r.Commands[0])=="STERNENFEUER");
+            var shorter=plan.Combined.Commands.Single(b=>Phrase(b)=="STERNFEUER");
+            foreach(var row in rows) row.Voice=canonical.Voice;
+            // Vosk should hear one intent. Two nearly identical grammar
+            // paths split the confidence and can both fall below the cutoff.
+            if(plan.Combined.WindowsEngine) plan.Routes[shorter]=new Binding(shorter.Word,canonical.Voice);
+            else
+            {
+                plan.Combined.Commands.Remove(shorter);
+                plan.Routes.Remove(shorter);
+            }
         }
     }
 

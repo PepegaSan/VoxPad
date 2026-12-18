@@ -102,8 +102,73 @@ namespace VoxPad
             Assert(rejected && File.ReadAllText(data)=="unexpected user changes","Unrecognized add-on file never overwritten");
             PickProfile(ui.Ui<ComboBox>("ProfileList"),"Standard");Click(ui,"Hotkeys");
             Assert(ui.Ui<Button>("BookSend").Visibility==Visibility.Collapsed,"No exports from default profile");
+            TestStarfireRoutes(Path.Combine(root,"starfire"));
             app.Shutdown();
         }
+        static void TestStarfireRoutes(string root)
+        {
+            string dir=Path.Combine(root,"Profiles","de");
+            Directory.CreateDirectory(dir);
+            var old=new Settings {ProfileName="Old",Program="Wow"};
+            old.Commands.Add(new Binding("Sternfeuer","4"));
+            old.Commands.Add(new Binding("Heilende","7"){Spell=WowSpell.All.Single(s=>s.Id=="Healing Touch")});
+            var quick=QuickStart.Create(old,"Quick",WowSpell.All.Where(s=>s.Id=="Starfire" || s.Id=="Moonfire"),new Binding[0]);
+            string first=Path.Combine(dir,new string('1',32)+".xml");
+            string second=Path.Combine(dir,new string('2',32)+".xml");
+            quick.Save(first);old.Save(second);
+            var files=new[]{new GameProfile{FileName=first,Program="Wow"},new GameProfile{FileName=second,Program="Wow"}};
+            var group=WowAuto.Group(files,quick,first,true);
+            var stars=group.Rows.Where(r=>r.Spell.Id=="Starfire").ToArray();
+            var match=group.Combined.Commands.Single(b=>WowSpell.IsStarfire(b));
+            Assert(group.CanSend && stars.Length==2 && stars[0].Voice==stars[1].Voice &&
+                stars[1].Key=="4" && stars.All(r=>r.Form=="balance"),"Starfire shares one voice shortcut, preserving the manual 4 and forms");
+            Assert(match.Word=="Sternenfeuer" && group.Routes[match].Key==stars[0].Voice &&
+                group.Combined.Commands.Count==3,"Only one Starfire path in the combined Vosk vocabulary");
+            Assert(WowAuto.Group(files.Reverse(),old,second,true).Lines().SequenceEqual(group.Lines()),
+                "Both Druid profile selections produce the same export");
+            var windows=GameProfile.From(old,old.ProfileName,"Wow",true);
+            windows.WindowsEngine=true;
+            var windowsGroup=WowAuto.Group(files,windows,second,true);
+            Assert(windowsGroup.Lines().SequenceEqual(group.Lines()) && windowsGroup.Combined.Commands.Count==4 &&
+                windowsGroup.Routes[windows.Commands[0]].Key==stars[0].Voice,"Windows can use both spellings with the same transfer");
+            var custom=GameProfile.From(old,old.ProfileName,"Wow",true);
+            custom.Commands[0].Spell=WowSpell.All.Single(s=>s.Id=="Wrath");
+            var distinct=WowAuto.Group(files,custom,second,true);
+            Assert(distinct.CanSend && distinct.Rows.Select(r=>r.Voice).Distinct().Count()==4 &&
+                group.Rows.Last().Voice==distinct.Rows.Last().Voice,"Respect a custom spell and keep following shortcuts stable");
+            custom.Commands[0].Spell=null;
+            custom.Commands.Add(new Binding("Sternenfeuer","5"));
+            Assert(WowAuto.Group(files,custom,second,true).Rows.Select(r=>r.Voice).Distinct().Count()==4,
+                "Keep two explicitly different commands in the same profile separate");
+            Assert(Settings.Read(second).Commands[0].Word=="Sternfeuer" && old.Commands[0].Key=="4",
+                "Grouping does not edit the saved profile or the caller");
+            var data=WowInstall.Install(CreateStarfireGame(root));
+            group.Write(data);
+            Assert(group.Matches(data) && !distinct.Matches(data),"Starfire transfer checked before starting game mode");
+            File.WriteAllText(Path.Combine(dir,"selected.txt"),Path.GetFileNameWithoutExtension(first));
+            File.WriteAllText(Path.Combine(root,"wow-auto-de.txt"),"on");
+            var ui=new App(L.Profile(root)){wowDirectory=data};
+            ui.OpenPreferredWowTest();
+            Assert(ui.Config.ProfileName=="Quick" && ui.PrepareListening(false)==ui.Config &&
+                ui.Ui<Button>("Train").IsEnabled,"Local update can open the preferred WoW profile without listening");
+            var live=ui.PrepareListening(true);
+            var target=new TestTarget {Program="Wow",Title="WoW (simulation)"};
+            ui.BeginListening(new Listener(live,true),delegate{},target);
+            FeedTestCommand(ui,"Sternenfeuer",live);
+            Assert(target.Log.Count==6 && target.Log.Contains("+"+Keyboard.MainKey(stars[0].Voice)) &&
+                target.Down.Count==0,"One shared Starfire chord and no stuck keys");
+            ui.Stop();
+            ui.View.Close();
+        }
+
+        static string CreateStarfireGame(string root)
+        {
+            var game=Path.Combine(root,"_forever_");
+            Directory.CreateDirectory(game);
+            File.WriteAllText(Path.Combine(game,"Wow.exe"),"Test fixture only");
+            return game;
+        }
+
         static void TestAutomatic(App ui,string root,string df,string mf,Settings m,string addon,TestTarget game)
         {
             string gameDir=Path.Combine(root,"_forever_");

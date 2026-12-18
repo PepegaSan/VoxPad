@@ -70,7 +70,7 @@ namespace VoxPad
     {
         const string Head="-- VoxPad 1 | Generated spell bindings\nlocal _, vp = ...\nvp.data = [==[\n";
         const string Tail="]==]\n";
-        const int Limit=1024*1024;
+        internal const int Limit=1024*1024;
         internal string Id,Name,Class;
         internal List<WowEntry> Rows=new List<WowEntry>();
         internal List<string> Errors=new List<string>();
@@ -229,14 +229,25 @@ namespace VoxPad
             var data=File.ReadAllText(path,new UTF8Encoding(false,true)).Replace("\r\n","\n");
             if(!data.StartsWith(Head,StringComparison.Ordinal) || !data.EndsWith(Tail,StringComparison.Ordinal) || data.Length<Head.Length+Tail.Length)
                 throw new InvalidDataException(problem);
-            var lines=data.Substring(Head.Length,data.Length-Head.Length-Tail.Length).Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries);
+            return ParseRows(data.Substring(Head.Length,data.Length-Head.Length-Tail.Length));
+        }
+        internal static string[] ParseRows(string rows)
+        {
+            var lines=rows.Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries);
             foreach(string line in lines)
             {
                 var fields=line.Split('\t');
                 if(fields.Length!=9 || !Regex.IsMatch(fields[0],"^(de|en)[0-9a-f]{32}$") ||
-                    fields.Any(s=>s.Length==0 || s.Length>100 || s!=Clean(s))) throw new InvalidDataException(problem);
+                    fields.Any(s=>s.Length==0 || s.Length>100 || s!=Clean(s))) throw new InvalidDataException();
             }
             return lines;
+        }
+        internal static string FormatRows(IEnumerable<string> lines)
+        {
+            var body=String.Join("\n",lines);
+            string content=Head+body+(body.Length==0 ? "" : "\n")+Tail;
+            if(Encoding.UTF8.GetByteCount(content)>Limit) throw new IOException("Bindings.lua > 1 MB");
+            return content;
         }
 
         internal bool Matches(string addon)
@@ -248,8 +259,7 @@ namespace VoxPad
         {
             string path=ExportPath(addon);
             var lines=Read(path).Where(l=>!Covers(l)).Concat(Lines());
-            string content=Head+String.Join("\n",lines)+"\n"+Tail;
-            if(Encoding.UTF8.GetByteCount(content)>Limit) throw new IOException("Bindings.lua > 1 MB");
+            string content=FormatRows(lines);
             string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try
             {

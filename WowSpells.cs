@@ -115,6 +115,31 @@ namespace VoxPad
             // Older unlinked commands must keep their meaning after an upgrade.
             return All.FirstOrDefault(s=>(s.Druid || s.Class==BookTab.Mage) && s.Named(b.Word));
         }
+
+        // The old German Druid binding and quick start use different names
+        // for the same spell. Never infer an alias for a custom action.
+        internal static bool IsStarfireName(string word)
+        {
+            return !L.English && (String.Equals(word,"Sternenfeuer",StringComparison.OrdinalIgnoreCase) ||
+                                  String.Equals(word,"Sternfeuer",StringComparison.OrdinalIgnoreCase));
+        }
+        internal static bool IsStarfire(Binding b)
+        {
+            if(!IsStarfireName(b.Word)) return false;
+            var spell=Match(b);
+            return spell!=null && spell.Id=="Starfire";
+        }
+        internal static bool ExplicitStarfirePhrase(Binding b)
+        {
+            return b.Word.Equals("Stern Feuer",StringComparison.OrdinalIgnoreCase) ||
+                   b.Word.Equals("Sternen Feuer",StringComparison.OrdinalIgnoreCase);
+        }
+        internal static string OtherStarfireName(Settings cfg,Binding b)
+        {
+            if(!IsStarfire(b) || !WowTransfer.ForWow(cfg) ||
+               cfg.Commands.Any(x=>x!=b && (IsStarfireName(x.Word) || ExplicitStarfirePhrase(x)))) return null;
+            return b.Word.Equals("Sternfeuer",StringComparison.OrdinalIgnoreCase) ? "Sternenfeuer" : "Sternfeuer";
+        }
         internal bool Named(string word)
         {
             return Word.Equals(word,StringComparison.OrdinalIgnoreCase) ||

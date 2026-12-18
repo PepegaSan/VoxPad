@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spielen mit Sprachbefehlen · VoxPad 1.12.1</title>
+<title>Spielen mit Sprachbefehlen · VoxPad 1.13.0</title>
 <style>
 *{box-sizing:border-box}body{margin:0;color:#142437;background:#fff;font:1.13rem/1.6 system-ui,"Segoe UI",sans-serif}main,header,footer{max-width:48rem;padding:1.25rem clamp(1rem,4vw,2.4rem);margin:auto}header{padding-top:2rem}header div{display:flex;justify-content:space-between;align-items:center;gap:1rem}header b{font-size:1.12rem;letter-spacing:.04em;color:#065646}header p{font-size:1.27rem}nav{display:flex;gap:.45rem 1.2rem;flex-wrap:wrap;border-block:1px solid #b5c5ce;padding:1.1rem 0}main{padding-top:0}h1,h2{line-height:1.22;letter-spacing:-.02em}h1{font-size:clamp(2rem,5vw,2.7rem);margin:1rem 0 .4rem}h2{font-size:1.48rem;margin:1.7em 0 .6em}a{color:#064b87;text-underline-offset:.2em}a:focus-visible{outline:3px solid #923e08;outline-offset:4px}p{margin:.65em 0 1em}ol,ul{padding-left:1.55em}li{margin-bottom:.55em}li::marker{font-weight:bold}aside{background:#e5f7ef;border-inline-start:.35rem solid #007258;padding:1rem 1.15rem;border-radius:.2rem}code,kbd{font:600 .94em/1.5 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}kbd{border:1px solid currentColor;border-radius:.3em;padding:.1em .33em}footer{border-top:1px solid #b5c5ce;display:flex;flex-wrap:wrap;gap:1.2rem;font-size:1rem}section{break-inside:avoid}h2{scroll-margin:1rem}strong{font-weight:650}
 @media(prefers-color-scheme:dark){body{background:#101820;color:#eef3fb}a{color:#96ccff}header b{color:#70edcd}aside{background:#183732;border-color:#70edcd}a:focus-visible{outline-color:#ffe297}}
@@ -11,7 +11,7 @@
 </style>
 </head>
 <body id="top">
-<header><div><b>VoxPad 1.12.1</b><a class="switch" lang="en" href="Start-EN.html">English</a></div>
+<header><div><b>VoxPad 1.13.0</b><a class="switch" lang="en" href="Start-EN.html">English</a></div>
 <h1>Spielen mit Sprachbefehlen</h1><p>Sag „vier“ für die Taste 4 oder „vorwärts“, um W zu halten. Du kannst eigene Wörter verwenden, die du gut aussprechen kannst.</p><nav><a href="#start">Erster Test</a> <a href="#access">Bedienung</a> <a href="#wow">WoW einrichten</a> <a href="#switch">Profilwechsel</a> <a href="#help">Hilfe</a></nav></header>
 <main>
 
@@ -52,10 +52,17 @@
 <section><h2>Letzten Zauber mit Restzeit anzeigen</h2>
 <p>Öffne nach der Profilaktivierung <code>/voxpad</code> und schalte „Letzter Zauber“ ein. Alternativ gib <code>/voxpad letzter</code> ein. Nach einem erfolgreichen eigenen Zauber erscheint ein einzelnes Symbol. Die Zahl zeigt die verbleibende Abklingzeit oder die Zeit bis zur nächsten Aufladung. Bei rein globaler Abklingzeit bleibt das Symbol ohne Zahl. Ein abgebrochener Zauber ersetzt die Anzeige nicht.</p>
 <p>Ziehe das Symbol außerhalb des Kampfes an die gewünschte Stelle. Beim Darüberfahren siehst du den Zauber und, falls zugeordnet, die Taste. <code>/voxpad groesse</code> wechselt die Größe. <code>/voxpad reset</code> setzt Position und Größe zurück. <code>/voxpad anzeige aus</code> blendet nur das Symbol aus. WoW speichert die Einstellung pro Charakter. Die Aktionsleisten bleiben unverändert.</p></section>
+<section><h2>VoxPad auf einen anderen PC umziehen</h2>
+<ol><li>Logge dich in WoW aus, damit der aktuelle Stand auf der Festplatte liegt. Stoppe das Mikrofon und öffne <strong>Sicherung</strong>. Prüfe den WoW-Ordner. Wähle bei Bedarf <code>_forever_\Wow.exe</code>.</li>
+<li>Wähle <strong>Alles speichern</strong>. Prüfe nach dem Speichern die Anzahl der WoW-Belegungen und Charaktere. Die ZIP enthält beide Sprachen, Profile und Stimmtraining sowie die zuletzt übertragenen Belegungen, die Profilwahl, Freigaben und die Anzeige des letzten Zaubers.</li>
+<li>Schließe WoW auf dem Ziel-PC. Öffne ab VoxPad 1.13.0 <strong>Sicherung → Sicherung laden</strong>. Lass das WoW-Häkchen gesetzt, prüfe den Zielordner und wähle <strong>Jetzt ersetzen</strong>. VoxPad sichert den bisherigen Stand unter <code>%LOCALAPPDATA%\SprachTaste\Backups</code> und richtet das Add-on automatisch ein. Ohne Häkchen bleiben die WoW-Dateien unverändert.</li>
+<li>Prüfe Mikrofon und Profil im Testmodus. Starte dann WoW. Bei gleichem Kontoordner, Realm und Charakter bleiben passende Freigaben erhalten. Bestätige geänderte Belegungen bei Bedarf außerhalb des Kampfes mit <code>/voxpad</code>.</li></ol>
+<p>Ältere ZIP-Dateien enthalten nur die Desktop-Daten. Installiere in diesem Fall auf dem neuen PC das Add-on, übertrage die Profile, starte WoW neu und bestätige sie pro Charakter.</p>
+<aside>Die ZIP-Datei ist unverschlüsselt und kann Sprachmuster sowie WoW-Konto-, Realm- und Charakternamen enthalten. Bewahre sie privat auf und lade nur eigene Sicherungen.</aside></section>
 <section><h2 id="help">Wenn etwas nicht passt</h2>
 <ul><li><code>/voxpad</code> zeigt die Belegung, <code>/voxpad weiter</code> wechselt die Vorschau und <code>/voxpad aus</code> gibt die bisherigen WoW-Tasten wieder frei. Nach Änderungen erneut übertragen und <code>/reload</code> eingeben. Prüfe das Profil anschließend.</li>
 <li>Fehlt ein Zauber, prüfe Zauberbuch und Gestalt. Ziffernbefehle, die nur in einem Profil vorkommen, benötigen einen normalen Aktionsleistenplatz. Die Vorschau zeigt ausgelassene Befehle.</li>
-<li><strong>Sicherung → Alles speichern</strong> schützt Profile und Stimmtraining. Bewahre Sicherungen und die installierte Datei Bindings.lua privat auf. VoxPad speichert lokal Sprachmerkmale. Die automatische GitHub-Abfrage kannst du unter <strong>Updates</strong> deaktivieren.</li></ul></section>
+<li>Die automatische GitHub-Abfrage kannst du unter <strong>Updates</strong> deaktivieren.</li></ul></section>
 
 </main>
 <footer><a href="#top">Nach oben</a><a href="https://eu.forums.blizzard.com/en/wow/t/wow-user-interface-add-on-development-policy/1642">Blizzards Add-on-Richtlinie</a><a href="https://www.blizzard.com/de-de/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-endnutzerlizenzvereinbarung">Blizzards Nutzungsbedingungen</a></footer>

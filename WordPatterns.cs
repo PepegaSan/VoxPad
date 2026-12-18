@@ -420,6 +420,18 @@ namespace VoxPad
         {
             var set=ReadAll(path,cfg.Prefix);
             if(set==null) return null;
+            // Share complete rounds only in the listening copy. The training
+            // file keeps each original phrase, including disabled commands.
+            foreach(var b in cfg.Commands)
+            {
+                string other=WowSpell.OtherStarfireName(cfg,b);
+                if(other==null) continue;
+                string source=(cfg.Prefix?"taste ":"")+other.ToLowerInvariant();
+                if(!set.Words.ContainsKey(source)) continue;
+                string id=Id(b,cfg.Prefix);
+                if(!set.Words.ContainsKey(id)) set.Words[id]=new List<float[][]>();
+                set.Words[id].AddRange(set.Words[source]);
+            }
             var available=new HashSet<string>(cfg.Commands.Select(b=>Id(b,cfg.Prefix)));
             foreach(string word in set.Words.Keys.Except(available).ToArray()) set.Words.Remove(word);
             return set.Words.Count==0 ? null : set;

@@ -19,7 +19,7 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("VoxPad")]
 [assembly: AssemblyDescription("Offline voice commands for the keyboard")]
 [assembly: AssemblyProduct("VoxPad")]
-[assembly: AssemblyVersion("1.12.1.0")]
+[assembly: AssemblyVersion("1.13.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace VoxPad
@@ -56,7 +56,7 @@ namespace VoxPad
 
         // Datenordner und Mutex bleiben zur alten Version kompatibel.
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SprachTaste");
             L.Load(dir);
@@ -72,6 +72,7 @@ namespace VoxPad
                 {
                     var app = new Application();
                     var ui = new App(L.Profile(dir),true);
+                    if(args.Length==1 && args[0]=="--test-wow") ui.OpenPreferredWowTest();
                     app.DispatcherUnhandledException += delegate { ui.keys.ReleaseAll(); };
                     app.SessionEnding += delegate { ui.EndTraining(); ui.Stop(); };
                     try { app.Run(ui.View); }
@@ -111,6 +112,7 @@ namespace VoxPad
             history=new MicHistory(dataDir);
             using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Main.xaml"))
                 View = (Window)XamlReader.Load(stream);
+            View.Title="VoxPad "+typeof(App).Assembly.GetName().Version.ToString(3);
             View.Resources.MergedDictionaries.Add(L.Resources());
             var languages=Ui<ComboBox>("Locale");
             languages.ItemsSource=new[]{"Deutsch","English"};
@@ -232,6 +234,13 @@ namespace VoxPad
             Click("GotIt", CloseDialog);
             RefreshRows();
             SetMode(false);
+        }
+
+        internal void OpenPreferredWowTest()
+        {
+            if(Running || game) return;
+            var profile=profiles.FirstOrDefault(p=>p.ForProgram("Wow") && preferred.Contains(p.FileName));
+            if(profile!=null) ProfileList.SelectedItem=profile;
         }
 
         internal void Fit(Size size)

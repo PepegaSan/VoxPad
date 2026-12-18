@@ -92,7 +92,7 @@ namespace VoxPad
             {
                 var app = new Application();
                 var ui = new App(file);
-                Assert(ui.View.Title=="VoxPad 1.12.1","Fenstertitel VoxPad");
+                Assert(ui.View.Title=="VoxPad "+typeof(App).Assembly.GetName().Version.ToString(3),"Fenstertitel VoxPad");
                 Assert(Offline.NormalizeNumbers("{\"conf\":0,955,\"end\":1,25,\"text\":\"4,5\"}")==
                     "{\"conf\":0.955,\"end\":1.25,\"text\":\"4,5\"}","Decimal commas in native speech results");
                 Assert(Offline.NormalizeNumbers("{\"conf\":1.0,\"start\":0.25}")==
@@ -744,6 +744,7 @@ namespace VoxPad
             {
                 synth.SelectVoiceByHints(VoiceGender.Female,VoiceAge.Adult,0,De);
                 TestFricatives(synth);
+                TestStarfireSpeech(synth);
                 Click(ui,"Train");
                 var mock=new MemoryStream();
                 Action<byte[]> send=null;

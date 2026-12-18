@@ -79,6 +79,57 @@ namespace VoxPad
             Assert(normal!=null && normal.SequenceEqual(soft),"Loud signal remains bit-for-bit unchanged");
         }
 
+        static void TestStarfireSpeech(SpeechSynthesizer synth)
+        {
+            var cfg=QuickStart.Create(new Settings(),"Druid",WowSpell.All.Where(s=>s.Id=="Starfire" || s.Id=="Moonfire"),new Binding[0]);
+            var patternFile=Path.Combine(Environment.CurrentDirectory,"star-"+Guid.NewGuid().ToString("N"),"Patterns.de.dat");
+            var patterns=new WordPatterns();
+            var shortWord=Pcm(synth,"Sternfeuer");
+            var longWord=Pcm(synth,"Sternenfeuer");
+            for(int i=0;i<3;i++) patterns.Add("sternfeuer",WordSound.Extract(shortWord));
+            patterns.Save(patternFile);
+            var original=File.ReadAllBytes(patternFile);
+            var active=WordPatterns.Load(patternFile,cfg);
+            Assert(active.Count("sternenfeuer")==3 && active.Count("sternfeuer")==0 &&
+                File.ReadAllBytes(patternFile).SequenceEqual(original),"Use old training in quick start without rewriting it");
+            using(var listener=new Listener(cfg,true,active))
+            {
+                var hits=new List<string>();
+                listener.Recognized+=h=>{ if(h.Command!=null) hits.Add(h.Command.Word); };
+                Feed(listener,longWord,.5);
+                Feed(listener,shortWord,.5);
+                Feed(listener,Pcm(synth,"Mondfeuer"),.5);
+                Assert(String.Join(",",hits)=="Sternenfeuer,Sternenfeuer,Mondfeuer","Both German Starfire pronunciations and Moonfire");
+                hits.Clear();
+                foreach(string word in new[]{"Stern","Sternen","Feuer","Sternenlicht","Sonnenfeuer","Sternenregen"})
+                    Feed(listener,Pcm(synth,word),.5);
+                Assert(!hits.Contains("Sternenfeuer"),"Do not trigger Starfire on fragments or other compounds");
+            }
+            var nextRound=new WordPatterns();
+            for(int i=0;i<3;i++) nextRound.Add("sternenfeuer",WordSound.Extract(longWord));
+            nextRound.AppendTo(patternFile);
+            Assert(WordPatterns.Load(patternFile,cfg).Count("sternenfeuer")==6 &&
+                WordPatterns.ReadAll(patternFile,false).Count("sternenfeuer")==3,"Both training rounds contribute once");
+            var other=GameProfile.From(cfg,"Other","Wow",true);
+            other.Commands.Add(new Binding("Sternfeuer","5"){KeyOnly=true});
+            var separate=WordPatterns.Load(patternFile,other);
+            Assert(separate.Count("sternfeuer")==3 && separate.Count("sternenfeuer")==3,"Explicit commands keep their own training");
+            other=GameProfile.From(cfg,"Other","ExampleGame",true);
+            Assert(WordPatterns.Load(patternFile,other).Count("sternenfeuer")==3,"No spell alias outside WoW");
+            using(var engine=new Offline(new[]{"sternenfeuer","mondfeuer","taste sternenfeuer"},delegate{},delegate{}))
+            {
+                string text;
+                Assert(engine.TryCompound("sternen feuer sternen feuer",out text) && text=="sternenfeuer sternenfeuer" &&
+                    engine.TryCompound("taste sternen feuer taste sternen feuer",out text) && text=="taste sternenfeuer taste sternenfeuer",
+                    "Repeat only complete compound phrases");
+                Assert(!engine.TryCompound("sternen feuer mond feuer",out text) &&
+                    !engine.TryCompound("sternen feuer sternen",out text) &&
+                    !engine.TryCompound("taste sternen feuer sternen feuer",out text) &&
+                    !engine.TryCompound(String.Join(" ",Enumerable.Repeat("sternen feuer",7)),out text),
+                    "Reject mixed, incomplete, unprefixed or overlong compound repeats");
+            }
+        }
+
         static void TestFricatives(SpeechSynthesizer synth)
         {
             var cfg=Settings.Default();

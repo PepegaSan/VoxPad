@@ -23,6 +23,9 @@
 /wow-addon.txt
 /wow-auto-*.txt
 /TestWow*.lua
+/RestoredBindings.lua
+/RestoredCharacter.lua
+/RestoredChanged.lua
 /.VoxPad-*/
 /download-*/
 Patterns.*.dat

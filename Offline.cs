@@ -209,6 +209,10 @@ namespace VoxPad
             if(compounds.ContainsKey("frost blitz") || compounds.ContainsKey("taste frost blitz"))
                 ordinary=ordinary.Concat(new[]{"frostschutz","schutz","frostig","frust","früh",
                     "frostbeule","beule","blitze","biss","blau","blick","bitte","blut"}).ToArray();
+            if(compounds.Values.Any(p=>p=="sternenfeuer" || p=="taste sternenfeuer" ||
+                                        p=="sternfeuer" || p=="taste sternfeuer"))
+                ordinary=ordinary.Concat(new[]{"sonnen","stein","sternchen","sturm","ferne","schwerter",
+                    "sternenlicht","sternenhimmel","sternenmeer","sternzeichen","im","feuerwerk"}).ToArray();
             var repeated=allowed.Where(w=>w==L.T("rechts","right") || w==L.T("links","left")).Select(w=>w+" "+w);
             var grammar=spoken.Concat(repeated).Concat(ordinary.Where(Known)).Concat(new[]{"[unk]"}).Distinct().ToArray();
             recognizer=vosk_recognizer_new_grm(model,16000,Utf(json.Serialize(grammar)));
@@ -254,7 +258,7 @@ namespace VoxPad
             string compound;
             // Both pieces must be clear before using an inferred spelling.
             // Otherwise require independent evidence from the voice patterns.
-            if(compounds.TryGetValue(text,out compound))
+            if(!allowed.Contains(text) && TryCompound(text,out compound))
             {
                 if(confidence>=.8f) text=compound;
                 else { text=""; confidence=0; }
@@ -268,6 +272,26 @@ namespace VoxPad
                 PersonalMatch=text.Length!=0 && (text!=candidate || confidence>originalScore);
             }
             result(text,confidence);
+        }
+
+        // Vosk can return "sternen feuer sternen feuer" in one segment.
+        // Pass exact repetitions of the same complete form to the listener.
+        // Never combine partial words, mixed commands or missing prefixes.
+        internal bool TryCompound(string text,out string phrase)
+        {
+            if(compounds.TryGetValue(text,out phrase)) return true;
+            if(compounds.Count==0 || text.IndexOf(' ')<0) return false;
+            var tokens=text.Split(' ');
+            for(int count=2;count<=6 && count<=tokens.Length/2;count++)
+            {
+                if(tokens.Length%count!=0) continue;
+                string part=String.Join(" ",tokens.Take(tokens.Length/count)),command;
+                if(!compounds.TryGetValue(part,out command) ||
+                   text!=String.Join(" ",Enumerable.Repeat(part,count))) continue;
+                phrase=String.Join(" ",Enumerable.Repeat(command,count));
+                return true;
+            }
+            return false;
         }
         // Native recognizers can inherit a decimal comma after a Windows engine
         // switch. Limit normalization to numeric properties, never the transcript.

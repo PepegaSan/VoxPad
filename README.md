@@ -10,12 +10,12 @@
 
 [**Download VoxPad.exe for Windows x64**](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe) · [SHA-256 checksum](https://github.com/PepegaSan/VoxPad/releases/latest/download/VoxPad.exe.sha256) · [Release notes](https://github.com/PepegaSan/VoxPad/releases/latest)
 
-**VoxPad 1.12.1** adds optional [Quiet speech](#quiet-speech) and includes the WoW Forever add-on **1.12.0**. [WoW quick start](#wow-quick-start) covers all nine classes. You can also use VoxPad without WoW.
+**VoxPad 1.13.0** can [move your profiles, training and WoW Forever add-on settings to another PC](#back-up-and-restore) in one ZIP. The EXE includes add-on **1.12.0**. [WoW quick start](#wow-quick-start) covers all nine classes. You can also use VoxPad without WoW.
 
 | Download | What to do |
 | --- | --- |
-| [Windows bundle with English and German guides](https://github.com/PepegaSan/VoxPad/releases/download/v1.12.1/VoxPad-1.12.1-Windows-x64.zip) | Extract the ZIP and open **Start-EN.html**. Für die deutsche Anleitung öffne **Start-DE.html**. The bundle includes the EXE, speech models and add-on. |
-| [WoW Forever add-on only](https://github.com/PepegaSan/VoxPad/releases/download/v1.12.1/VoxPad-WoW-Forever-1.12.0.zip) | For a first manual installation, extract the **VoxPad** folder into `_forever_/Interface/AddOns/`. Use the desktop app to send your profiles. |
+| [Windows bundle with English and German guides](https://github.com/PepegaSan/VoxPad/releases/download/v1.13.0/VoxPad-1.13.0-Windows-x64.zip) | Extract the ZIP and open **Start-EN.html**. Für die deutsche Anleitung öffne **Start-DE.html**. The bundle includes the EXE, speech models and add-on. |
+| [WoW Forever add-on only](https://github.com/PepegaSan/VoxPad/releases/download/v1.13.0/VoxPad-WoW-Forever-1.12.0.zip) | For a first manual installation, extract the **VoxPad** folder into `_forever_/Interface/AddOns/`. To restore a full backup, just use the EXE. |
 
 **Already using the add-on?** Use **Update add-on** in VoxPad to keep your bindings. The manual download contains an empty `Bindings.lua`. Overwriting your existing file would clear the transferred profiles in WoW. If you already have add-on 1.12.0, you can leave it installed.
 
@@ -108,11 +108,13 @@ For **Auto-switch by character**, select the spells you use regularly. VoxPad ne
 1. Stop listening. Open your **Wow.exe** profile, then **Hotkey overview → Send to WoW**. Use **Install add-on** and select the game's Wow.exe in the _forever_ folder. Confirm the destination. The EXE includes the readable Lua source and an empty binding file. **Update add-on** keeps existing assignments and rejects modified source files.
 2. **Manual mode** sends one profile. Select the same one in VoxPad and in WoW. **Auto-switch by character** sends all WoW spell profiles in the current language together. Each needs at least one linked spell. Check every shortcut and any skipped commands in the preview. Click **Send profiles**.
 3. Restart WoW once after installation. After editing a profile, send it again and type /reload in game. Review the keys and approve once per character outside combat. Use /voxpad to see the preview, /voxpad next to cycle profiles, /voxpad on to confirm the visible preview and /voxpad off to restore the previous bindings.
-4. Choose the active WoW window in Game mode. Auto mode uses the selected profile's microphone, threshold, prefix and speech engine. It listens for the combined vocabulary. WoW selects the approved character profile. Only the add-on knows which profile is active. The app receives no game data and does not capture the screen. The desktop selection is still used for editing, training and Test mode. To return to manual mode, clear the checkbox and send the profiles again.
+4. Choose the active WoW window in Game mode. Auto mode uses the selected profile's microphone, threshold, prefix and speech engine. It listens for the combined vocabulary. WoW selects the approved character profile. Only the add-on knows which profile is active. The app does not read live game state or capture the screen. The desktop selection is still used for editing, training and Test mode. To return to manual mode, clear the checkbox and send the profiles again.
 
 In auto mode the add-on reserves the extra voice shortcuts for the entire group and blocks the ones that belong to other profiles. The same phrase can select different spells on different characters. Aliases for the same action must agree. Non-spell commands such as movement pass through directly when their phrase, key and duration match across all profiles. Character-specific number taps can invoke normal WoW action bar slots only. Other unmatched general commands are listed as inactive. Stop listening when logging out, at character selection, before typing into chat, or while the add-on is inactive. Restart listening only after checking the active profile. Keep the extra shortcuts free of conflicting software or bindings.
 
-The exported Bindings.lua includes profile IDs, display names, spell names, keys and form restrictions. Treat it as personal. Share only clean packages.
+In German WoW profiles, the Druid spell **Starfire** can reuse training for both “Sternenfeuer” and “Sternfeuer”. Explicitly distinct commands stay separate. If the automatic voice shortcuts change after upgrading, send the profiles again, type `/reload` and review them in WoW.
+
+The exported `Bindings.lua` includes profile IDs, display names, spell names, keys and form restrictions. Treat it as personal. Share only clean packages.
 
 The add-on uses the character's spellbook and WoW's [temporary binding API](https://warcraft.wiki.gg/wiki/API%3ASetOverrideBinding). It does not write to BindPad, move action bar slots or permanently change WoW's keyboard settings. An active override also affects manual keyboard use. Unlearned spells and disallowed forms consume their assigned key without casting an unrelated action. Check the preview for conflicts with movement, menus and other add-ons. Other add-ons that override the same shortcut can interfere.
 
@@ -197,13 +199,26 @@ VoxPad compares each round separately and looks for two close matches within the
 
 ## Back up and restore
 
-VoxPad saves changes locally as you make them. To copy everything to another PC or keep a separate backup, stop listening and choose **Backup** next to **Profile**.
+Stop listening and open **Backup** next to **Profile**. To move to another PC, use VoxPad **1.13.0 or later** on both machines. One ZIP carries both languages, your default commands, game profiles, shortcuts, last profile choices, microphone and recognition settings, update preference and all saved training rounds.
 
-1. Select **Save everything** and choose where to save the ZIP. VoxPad checks the file after writing it. Both languages, default commands, game profiles, shortcuts, last profile choices per game, microphone and recognition settings, update preference and all saved training rounds are included.
-2. To restore, choose **Load backup** and select your ZIP. Review the counts of game profiles, commands and training samples. Cancelling leaves the current data intact.
-3. **Replace now** replaces the data for **both** languages. Profiles and training absent from the backup are removed from the active configuration. VoxPad saves the previous data first under `%LOCALAPPDATA%\SprachTaste\Backups`. Use **Load backup** to restore a previous copy. After a restore, check your microphone and profile in **Test mode**.
+### Save everything
 
-Keep the ZIP private. It is unencrypted and can contain personal voice features, game names and bindings. Load only backups you trust. Checksums detect damaged files and do not verify who created them. Backups exclude recordings, program files, speech models and other backups. If you delete a voice pattern in VoxPad, copies in existing backup files remain until you remove those files.
+1. If you play WoW Forever 1.60, log out or close the game first. WoW writes character settings to disk on logout or `/reload`. A backup made during play can only include the last saved state.
+2. Check the WoW folder shown in VoxPad. If yours is missing or incorrect, select **Choose Wow.exe** and locate `_forever_\Wow.exe`. Skip this step if you only use the desktop app.
+3. Choose **Save everything** and save the ZIP. VoxPad verifies it and shows the counts. Look for **WoW Forever**, the number of bindings and the number of saved characters before retiring your old PC.
+
+The WoW data comes from the last transfer to `Bindings.lua` and each character's saved VoxPad settings. This includes the selected profile, enabled or disabled state, approvals and the last-spell icon's visibility, size and position. Edits you haven't sent to WoW stay in your desktop profiles. Send them before backing up if you want the game to use them too.
+
+### Restore on another PC
+
+1. Install WoW Forever if needed and **close the game**. In VoxPad choose **Backup → Load backup** and select your ZIP. Review the counts and the destination folder. You can still cancel.
+2. Leave **Set up the WoW add-on and restore character settings** checked. If prompted, select the new installation's `_forever_\Wow.exe`. Clear the checkbox for a desktop-only restore.
+3. Choose **Replace now**. VoxPad saves the current data under `%LOCALAPPDATA%\SprachTaste\Backups` first. It replaces the desktop data for **both** languages, removing profiles and training absent from the ZIP. With WoW selected, VoxPad installs or updates the bundled add-on as needed, replaces the transferred bindings and restores settings for the saved account folders, realms and characters. It leaves other characters' files, other add-ons and WoW's own action bars alone.
+4. Check your microphone and profile in **Test mode**. Start WoW and make sure the add-on is enabled. Matching characters keep approvals for unchanged bindings. **Reconfirm** counts saved selections that no longer match their approval. Changes to shared voice shortcuts can also cause this. If prompted, review and approve with `/voxpad` outside combat. A different account folder, realm or character needs its own approval.
+
+**Older backups** still restore the desktop app and leave WoW untouched. If your ZIP lacks WoW data and you are moving PCs, use **Install add-on**, send your profiles, restart WoW and confirm per character. For an ordinary app update you can keep your installed add-on 1.12.0 and your `Bindings.lua`.
+
+**Keep the ZIP private.** It is unencrypted and may contain voice features, game profiles, WoW account folder names, realms and character names. Only load your own backups. Checksums detect corruption but cannot prove who made a ZIP. VoxPad stores validated add-on data in `WoW/VoxPad.xml` and rebuilds the Lua files using the EXE. The backup excludes recordings, program files, speech models and other backups. Deleting a voice pattern leaves copies in earlier backups.
 
 <details>
 <summary>Preview the backup panel</summary>
@@ -254,7 +269,9 @@ When you save training, VoxPad stores numerical voice features and the correspon
 
 Update checks contact GitHub without a personal access token. They do not send your bindings, game names, voice patterns or audio.
 
-Data stays in `%LOCALAPPDATA%\SprachTaste`. German default commands use `Befehle.xml`, English default commands use `Commands.en.xml`, and `language.txt` stores the language selection. Game profiles live under `Profiles\de` and `Profiles\en`. Each language's `selected.txt` remembers the last profile IDs for games with multiple profiles. The update preference is stored in `update-check.txt`. The Vosk subfolder holds the runtime, extracted models and third-party notices.
+Desktop preferences and profiles stay in `%LOCALAPPDATA%\SprachTaste`. German default commands use `Befehle.xml`, English default commands use `Commands.en.xml`, and `language.txt` stores the language selection. Game profiles live under `Profiles\de` and `Profiles\en`. Each language's `selected.txt` remembers the last profile IDs for games with multiple profiles. The update preference is stored in `update-check.txt`. The Vosk subfolder holds the runtime, extracted models and third-party notices.
+
+For WoW Forever, VoxPad remembers the local add-on folder in `wow-addon.txt`. The transferred bindings live in `_forever_\Interface\AddOns\VoxPad\Bindings.lua`. WoW saves VoxPad's character settings in `_forever_\WTF\Account\<account>\<realm>\<character>\SavedVariables\VoxPad.lua`. See [Back up and restore](#back-up-and-restore) before moving PCs.
 
 If you tested VoxPad 1.3, saving another round upgrades the file to the multiple-round format used from 1.4 onward. Keep a copy of your 1.3 pattern files before saving if you plan to return to 1.3.
 
@@ -291,7 +308,7 @@ Push-Location test-output
 Pop-Location
 ```
 
-These checks use synthetic audio and simulated key events. They do not activate the microphone or type into another program. Audio tests require installed Windows desktop voices. The last two checks also require Windows speech recognition for the languages under test. After running the WoW and quick start tests, run `lua5.1 tests/WowAddon.lua addon/VoxPad/VoxPad.lua test-output/TestWowData.lua test-output/TestWowAuto.lua test-output/TestWowQuick.lua test-output/QuickAll-de.lua test-output/Classes-de.lua test-output/Nine-de.lua test-output/Classes-en.lua test-output/Nine-en.lua` from the repository root to exercise the add-on against simulated WoW services.
+These checks use synthetic audio and simulated key events. They do not activate the microphone or type into another program. Audio tests require installed Windows desktop voices. The last two checks also require Windows speech recognition for the languages under test. After running the WoW, quick start and backup tests, run `lua5.1 tests/WowAddon.lua addon/VoxPad/VoxPad.lua test-output/TestWowData.lua test-output/TestWowAuto.lua test-output/TestWowQuick.lua test-output/QuickAll-de.lua test-output/Classes-de.lua test-output/Nine-de.lua test-output/Classes-en.lua test-output/Nine-en.lua test-output/RestoredBindings.lua test-output/RestoredCharacter.lua test-output/RestoredChanged.lua` from the repository root to exercise the add-on against simulated WoW services.
 
 An optional network test, `..\Tests.exe --live-update`, downloads and verifies the latest public release in a temporary directory. It does not install or run the downloaded EXE.
 

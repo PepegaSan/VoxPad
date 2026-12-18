@@ -46,11 +46,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Update helper build failed' }
     $opts += '/resource:Pakete\VoxPadUpdate.exe,VoxPadUpdate.exe'
     $files = @('App.cs','Language.cs','Core.cs','Windows.cs','Audio.cs','MicHistory.cs','Offline.cs','WordPatterns.cs','Training.cs','Profiles.cs','WowSpells.cs','SpellBook.cs','WowTransfer.cs','Backup.cs','UpdateFiles.cs','Updates.cs')
-    $files += 'WowInstall.cs','WowAuto.cs','QuickStart.cs','WowClasses.cs'
+    $files += 'WowInstall.cs','WowAuto.cs','QuickStart.cs','WowClasses.cs','WowBackup.cs','WowCharacter.cs'
     & "$net\csc.exe" @opts /target:winexe /out:VoxPad.exe @files
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     if ($Tests) {
-        & "$net\csc.exe" @opts /target:exe /main:VoxPad.Pruefung /out:Tests.exe @files Tests.cs FeatureTests.cs BackupTests.cs SpellTests.cs WowTests.cs QuickTests.cs
+        & "$net\csc.exe" @opts /target:exe /main:VoxPad.Pruefung /out:Tests.exe @files Tests.cs FeatureTests.cs BackupTests.cs SpellTests.cs WowTests.cs QuickTests.cs WowBackupTests.cs
         if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }
     }
 } finally { Pop-Location }

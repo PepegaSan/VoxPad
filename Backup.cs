@@ -27,11 +27,12 @@ namespace VoxPad
         internal int Games { get; private set; }
         internal int Commands { get; private set; }
         internal int Examples { get; private set; }
+        internal WowBackup Wow {get; private set;}
         internal string Summary
         {
             get { return Games+(Games==1 ? L.T(" Spielprofil"," game profile") : L.T(" Spielprofile"," game profiles"))+
                 "   ·   "+Commands+(Commands==1 ? L.T(" Befehl"," command") : L.T(" Befehle"," commands"))+
-                "   ·   "+Examples+L.T(" Beispiele"," samples"); }
+                "   ·   "+Examples+L.T(" Beispiele"," samples")+(Wow==null?"":"\n"+Wow.Summary); }
         }
 
         static void CheckPath(string path)
@@ -65,11 +66,16 @@ namespace VoxPad
             return bytes;
         }
 
+        internal static byte[] ReadLocal(string path,int limit)
+        {
+            CheckPath(path);
+            using(var src=File.OpenRead(path)) return ReadBytes(src,src.Length,limit);
+        }
         void Add(string name,Stream source,long size)
         {
-            if((!rootFiles.Contains(name) && !profile.IsMatch(name)) || files.ContainsKey(name) || files.Count>=MaxFiles)
+            if((!rootFiles.Contains(name) && !profile.IsMatch(name) && name!=WowBackup.Entry) || files.ContainsKey(name) || files.Count>=MaxFiles)
                 throw new InvalidDataException();
-            int limit=name.EndsWith(".dat",StringComparison.Ordinal) ? MaxSize : 256*1024;
+            int limit=name==WowBackup.Entry ? WowBackup.Limit : name.EndsWith(".dat",StringComparison.Ordinal) ? MaxSize : 256*1024;
             var bytes=ReadBytes(source,size,Math.Min(limit,MaxSize-total));
             total+=bytes.Length;
             files.Add(name,bytes);
@@ -96,9 +102,17 @@ namespace VoxPad
 
         internal static Backup Capture(string root)
         {
+            return Capture(root,WowBackup.FindGame(root,null,true));
+        }
+        internal static Backup Capture(string root,string game)
+        {
             var snapshot=new Backup();
             foreach(string name in Names(root))
                 using(var src=File.OpenRead(Local(root,name))) snapshot.Add(name,src,src.Length);
+            snapshot.Wow=WowBackup.Capture(game);
+            if(snapshot.Wow!=null)
+                using(var data=new MemoryStream(snapshot.Wow.Export(),false))
+                    snapshot.Add(WowBackup.Entry,data,data.Length);
             return snapshot;
         }
 
@@ -118,7 +132,8 @@ namespace VoxPad
                 string name=pair.Key;
                 using(var input=new MemoryStream(pair.Value,false))
                 {
-                    if(name.EndsWith(".xml",StringComparison.Ordinal))
+                    if(name==WowBackup.Entry) Wow=WowBackup.Load(input);
+                    else if(name.EndsWith(".xml",StringComparison.Ordinal))
                     {
                         var settings=Settings.Read(input,name=="Commands.en.xml" || name.StartsWith("Profiles/en/",StringComparison.Ordinal));
                         if(settings.IsGameProfile!=profile.IsMatch(name)) throw new InvalidDataException();
@@ -206,9 +221,9 @@ namespace VoxPad
             return result;
         }
 
-        static void SetFile(string root,string name,byte[] content)
+        static void SetFile(string path,byte[] content)
         {
-            string path=Local(root,name);
+            CheckPath(path);
             if(content==null) { File.Delete(path); return; }
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
@@ -224,9 +239,23 @@ namespace VoxPad
 
         internal string Restore(string root,bool automatic)
         {
+            string game=Wow==null ? null : WowBackup.FindGame(root);
+            if(Wow!=null && game==null) throw new IOException(L.T("Wähle Wow.exe im Ordner _forever_.","Choose Wow.exe in the _forever_ folder."));
+            return Restore(root,automatic,game);
+        }
+
+        internal string Restore(string root,bool automatic,string game)
+        {
             Validate();
-            var old=Capture(root);
-            var original=new HashSet<string>(old.files.Keys,StringComparer.OrdinalIgnoreCase);
+            if(Wow==null) game=null;
+            if(game!=null)
+            {
+                if(WowBackup.IsRunning(game)) throw new IOException(L.T("Schließe WoW vor der Wiederherstellung.","Close WoW before restoring."));
+                WowInstall.Plan(WowInstall.Destination(game));
+            }
+            var old=Capture(root,game);
+            var original=new HashSet<string>(old.files.Keys.Where(n=>n!=WowBackup.Entry),StringComparer.OrdinalIgnoreCase);
+            var desktop=files.Keys.Where(n=>n!=WowBackup.Entry).ToArray();
             var folder=Path.Combine(root,"Backups");
             CheckPath(folder);
             Directory.CreateDirectory(folder);
@@ -234,25 +263,35 @@ namespace VoxPad
             old.Defaults(L.Code,automatic);
             // Preserve even a damaged original so the user can recover it.
             old.Save(safety,false);
-            var changed=new Stack<string>();
+            var changed=new Stack<Action>();
             try
             {
-                foreach(string name in files.Keys.Union(original,StringComparer.OrdinalIgnoreCase))
+                foreach(string name in desktop.Union(original,StringComparer.OrdinalIgnoreCase))
                 {
                     byte[] replacement;
                     files.TryGetValue(name,out replacement);
                     if(replacement!=null && original.Contains(name) && replacement.SequenceEqual(old.files[name])) continue;
-                    SetFile(root,name,replacement);
-                    changed.Push(name);
+                    SetFile(Local(root,name),replacement);
+                    changed.Push(()=>SetFile(Local(root,name),original.Contains(name) ? old.files[name] : null));
                 }
-                if(!Capture(root).Checksums().SequenceEqual(Checksums())) throw new IOException();
+                var check=Capture(root,null);
+                if(check.files.Count!=desktop.Length || desktop.Any(n=>!check.files.ContainsKey(n) || !check.files[n].SequenceEqual(files[n])))
+                    throw new IOException();
+                if(game!=null) Wow.Restore(root,game,delegate(string path,byte[] bytes)
+                {
+                    var previous=File.Exists(path) ? ReadLocal(path,WowTransfer.Limit) : null;
+                    if(previous!=null && bytes.SequenceEqual(previous)) return;
+                    SetFile(path,bytes);
+                    changed.Push(()=>SetFile(path,previous));
+                    if(!ReadLocal(path,WowTransfer.Limit).SequenceEqual(bytes)) throw new IOException();
+                });
             }
             catch
             {
                 bool complete=true;
-                foreach(string name in changed)
+                foreach(var undo in changed)
                 {
-                    try { SetFile(root,name,original.Contains(name) ? old.files[name] : null); }
+                    try { undo(); }
                     catch(Exception) { complete=false; }
                 }
                 if(!complete) throw new IOException(L.T("Rücksicherung unvollständig. Vorheriger Stand in ",
@@ -267,6 +306,8 @@ namespace VoxPad
     {
         Backup pendingBackup;
         bool backupBusy;
+        string backupGame, backupSource;
+        CheckBox IncludeWow {get {return Ui<CheckBox>("BackupWowInclude");}}
         string BackupFilter { get {return L.T("VoxPad-Sicherung (*.zip)|*.zip","VoxPad backup (*.zip)|*.zip");} }
 
         void SetupBackup()
@@ -275,10 +316,13 @@ namespace VoxPad
             {
                 if(Running || trainingInput!=null || keys.Any || backupBusy) return;
                 pendingBackup=null;
+                backupSource=null;
                 OpenPanel("BackupPanel");
+                try {backupSource=WowBackup.FindGame(dataDir,wowDirectory,true);}
+                catch(IOException){} catch(UnauthorizedAccessException){} catch(ArgumentException){}
                 BackupMessage(L.T("VoxPad speichert Änderungen lokal","VoxPad saves changes locally"),
-                    L.T("Mit „Alles speichern“ erstellst du eine zusätzliche Kopie. Beim Laden kannst du die Sicherung vor dem Ersetzen prüfen.",
-                        "Choose “Save everything” to create a separate copy. You can review a backup before replacing your data."));
+                    L.T("Für aktuelle Charakterdaten zuerst in WoW ausloggen. Du kannst jede Sicherung vor dem Ersetzen prüfen.",
+                        "Log out of WoW first for current character data. You can review any backup before replacing your data."));
                 Btn("BackupSave").Focus();
             });
             Click("BackupSave",delegate
@@ -295,8 +339,49 @@ namespace VoxPad
                 if(dialog.ShowDialog(View)==true) RunBackup(dialog.FileName,false);
             });
             Click("BackupApply",delegate { if(pendingBackup!=null) RunBackup(null,false); });
+            IncludeWow.Checked+=delegate {ShowBackupGame();};
+            IncludeWow.Unchecked+=delegate {ShowBackupGame();};
+            Click("BackupWowSelect",delegate {ChooseBackupGame(false);});
+            Click("BackupSourceSelect",delegate {ChooseBackupGame(true);});
             Click("BackupBack",CloseDialog);
             View.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e) { if(backupBusy) e.Cancel=true; };
+        }
+
+        void ChooseBackupGame(bool source)
+        {
+            var dialog=new OpenFileDialog {Title=L.T("Wähle Wow.exe im Ordner _forever_.","Choose Wow.exe in the _forever_ folder."),
+                Filter="WoW Forever|Wow.exe",CheckFileExists=true};
+            if(dialog.ShowDialog(View)!=true) return;
+            try
+            {
+                var game=Path.GetDirectoryName(dialog.FileName);
+                WowInstall.Destination(game);
+                if(source)
+                {
+                    backupSource=game;
+                    BackupMessage(L.T("WoW-Ordner ausgewählt","WoW folder selected"),
+                        L.T("Klicke auf „Alles speichern“, um eine neue Sicherung zu erstellen.",
+                            "Choose Save everything to create a new backup."));
+                }
+                else {backupGame=game;ShowBackupGame();}
+            }
+            catch(Exception e){MessageBox.Show(View,e.Message,"VoxPad",MessageBoxButton.OK,MessageBoxImage.Warning);}
+        }
+
+        void ShowBackupGame()
+        {
+            bool wow=pendingBackup!=null && pendingBackup.Wow!=null;
+            Show("BackupSourcePanel",pendingBackup==null);
+            Text("BackupSourcePath").Text=backupSource==null ? L.T("WoW Forever · Kein Add-on gefunden","WoW Forever · No add-on found") :
+                L.T("WoW-Quelle · ","WoW source · ")+backupSource;
+            Text("BackupSourcePath").ToolTip=backupSource;
+            Show("BackupWowPanel",wow);
+            bool selected=wow && IncludeWow.IsChecked==true;
+            Btn("BackupApply").IsEnabled=!selected || backupGame!=null;
+            Btn("BackupWowSelect").IsEnabled=selected;
+            Text("BackupWowPath").Text=!selected ? L.T("Nur VoxPad · WoW bleibt unverändert","Desktop only · WoW stays unchanged") :
+                backupGame??L.T("Wähle den WoW-Forever-Ordner.","Select the WoW Forever folder.");
+            Text("BackupWowPath").ToolTip=Text("BackupWowPath").Text;
         }
 
         void BackupMessage(string title,string info,string path=null,bool warning=false)
@@ -308,6 +393,7 @@ namespace VoxPad
             Text("BackupPath").ToolTip=path;
             Show("BackupPath",path!=null);
             Show("BackupApply",pendingBackup!=null);
+            ShowBackupGame();
             Btn("BackupBack").Content=pendingBackup==null ? L.T("Schließen","Close") : L.T("Abbrechen","Cancel");
         }
 
@@ -322,6 +408,14 @@ namespace VoxPad
                 Ui<Border>("BackupPanel").Visibility!=Visibility.Visible) return;
             var candidate=pendingBackup;
             if(path==null && (save || candidate==null)) return;
+            bool withWow=path==null && candidate.Wow!=null && IncludeWow.IsChecked==true;
+            if(withWow && backupGame==null) return;
+            if(withWow && WowBackup.IsRunning(backupGame))
+            {
+                BackupMessage(candidate.Summary,L.T("Schließe WoW und klicke erneut auf „Jetzt ersetzen“. Ohne Häkchen werden nur die VoxPad-Daten ersetzt.",
+                    "Close WoW and click Replace now again. Clear the checkbox to replace only desktop data."),Text("BackupPath").Text,true);
+                return;
+            }
             pendingBackup=null;
             backupBusy=true;
             bool automatic=Automatic.IsChecked==true;
@@ -336,27 +430,41 @@ namespace VoxPad
                     // Existing files already contain the user's saved data.
                     // Materialize the defaults only for a first-time export.
                     if(!File.Exists(file)) Config.Save(file);
+                    string source=backupSource;
                     var snapshot=await Task.Run(delegate
                     {
-                        var data=Backup.Capture(dataDir);
+                        var data=Backup.Capture(dataDir,source);
                         data.Defaults(L.Code,automatic);
                         data.Save(path);
                         return data;
                     });
-                    BackupMessage(L.T("Sicherung gespeichert und geprüft","Backup saved and verified"),snapshot.Summary,path);
+                    string note=snapshot.Wow==null ? L.T("\nKein WoW-Add-on gesichert.","\nNo WoW add-on included.") :
+                        WowBackup.IsRunning(source) ? L.T("\nWoW läuft. Nur der zuletzt gespeicherte Stand ist enthalten.",
+                            "\nWoW is running. Only the last saved state is included.") : "";
+                    BackupMessage(L.T("Sicherung gespeichert und geprüft","Backup saved and verified"),snapshot.Summary+note,path);
                 }
                 else if(path!=null)
                 {
                     pendingBackup=await Task.Run(()=>Backup.Load(path));
+                    backupGame=pendingBackup.Wow==null ? null : WowBackup.FindGame(dataDir,wowDirectory);
+                    IncludeWow.IsChecked=true;
                     BackupMessage(pendingBackup.Summary,L.T(
-                        "Diese Sicherung ersetzt alle Profile, Einstellungen und Trainingsdaten beider Sprachen. VoxPad sichert den bisherigen Stand vorher lokal.",
-                        "This backup will replace all profiles, settings and training for both languages. VoxPad saves a local copy of your current data first."),path,true);
+                        "Ersetzt Profile, Einstellungen und Training beider Sprachen nach einer lokalen Sicherung.",
+                        "Replaces profiles, settings and training in both languages after saving a local copy.")+
+                        (pendingBackup.Wow==null ? L.T(" WoW bleibt unverändert."," WoW stays unchanged.") :
+                            L.T(" Für WoW das Spiel schließen. Ersetzt die Add-on-Belegungen und die gesicherten Charaktereinstellungen.",
+                                " Close WoW to replace add-on bindings and settings for the backed-up characters.")),path,true);
                 }
                 else
                 {
-                    string safety=await Task.Run(()=>candidate.Restore(dataDir,automatic));
+                    string target=withWow ? backupGame : null;
+                    string safety=await Task.Run(()=>candidate.Restore(dataDir,automatic,target));
+                    if(withWow) {wowDirectory=WowInstall.Destination(target);backupSource=target;}
                     ChangeLanguage(false,true);
-                    BackupMessage(L.T("Sicherung wiederhergestellt","Backup restored"),candidate.Summary+"\n"+
+                    string note=withWow ? L.T("WoW eingerichtet. Prüfe bei Bedarf das Profil mit /voxpad. ",
+                        "WoW set up. Review the profile with /voxpad if prompted. ") :
+                        candidate.Wow!=null ? L.T("WoW blieb unverändert. ","WoW was left unchanged. ") : "";
+                    BackupMessage(L.T("Sicherung wiederhergestellt","Backup restored"),candidate.Summary+"\n"+note+
                         L.T("Der bisherige Stand liegt im Ordner %LOCALAPPDATA%\\SprachTaste\\Backups.",
                             "Your previous data is in %LOCALAPPDATA%\\SprachTaste\\Backups."),safety);
                 }
